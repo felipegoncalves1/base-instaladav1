@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="TECHUB">
+  <!-- Black background -->
+  <rect width="32" height="32" fill="#000000"/>
+  <!-- Left vertical bar -->
+  <rect x="6" y="7" width="4" height="18" fill="#FFFFFF"/>
+  <!-- Right vertical bar -->
+  <rect x="22" y="7" width="4" height="18" fill="#FFFFFF"/>
+  <!-- Green dot (crossbar / middle connector) -->
+  <circle cx="16" cy="16" r="4" fill="#00D83A"/>
+</svg>

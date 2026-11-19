@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e ' *)",
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\felipe.goncalves\\\\Documents\\\\Projeto Base instalada\\\\base-instalada\\\\gestao-base-instalada-auth\\\\backend\\\\src\\\\database\" -Recurse -Include \"*projetos*\", \"*migration*\")",
+      "Bash(node -e \"const mysql = require\\('mysql2/promise'\\); \\(async\\(\\)=>{ const c = await mysql.createConnection\\({host:'10.10.10.166',port:3306,user:'admin',password:'3Us0u4l3nd4@',database:'base_instalada_auth'}\\); const [rows] = await c.execute\\('SHOW CREATE TABLE projetos'\\); console.log\\(JSON.stringify\\(rows,null,2\\)\\); await c.end\\(\\); }\\)\\(\\).catch\\(e=>console.error\\(e.message\\)\\);\")",
+      "Bash(npm --prefix backend test -- --testPathPattern=\"projetos\")",
+      "Bash(npm --prefix backend test -- --testPathPattern=\"auth.test\")",
+      "Bash(Get-Location)",
+      "Bash(npm --prefix backend test -- --testPathPattern=\"base-instalada\")",
+      "Bash(npm --prefix frontend test -- --reporter=verbose)",
+      "Bash(npm --prefix backend test -- --testPathPattern=\"tests/base-instalada\")"
+    ]
+  }
+}

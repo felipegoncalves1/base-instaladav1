@@ -1,0 +1,303 @@
+[
+  {
+    "url": "http://localhost:5173/register#felipe_ferreira_preenchido",
+    "title": "Solicitar Acesso — Login: felipe.ferreira",
+    "print": "prints/001_solicitar_acesso_login_felipe_ferreira.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/register#felipe_ferreira_resultado_ad",
+    "title": "Solicitar Acesso — Resultado AD: felipe.ferreira",
+    "print": "prints/002_solicitar_acesso_resultado_ad_felipe_ferreira.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/register#teste_user_preenchido",
+    "title": "Solicitar Acesso — Login: teste.user",
+    "print": "prints/003_solicitar_acesso_login_teste_user.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/register#teste_user_resultado_ad",
+    "title": "Solicitar Acesso — Resultado AD: teste.user",
+    "print": "prints/004_solicitar_acesso_resultado_ad_teste_user.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/register#cadastro_manual",
+    "title": "Solicitar Acesso — Formulário Cadastro Manual",
+    "print": "prints/005_solicitar_acesso_cadastro_manual_formulario.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/login",
+    "title": "Gestão Base Instalada",
+    "print": "prints/006_login.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/register",
+    "title": "Gestão Base Instalada",
+    "print": "prints/007_solicitar_acesso.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/forgot-password",
+    "title": "Gestão Base Instalada",
+    "print": "prints/008_recuperar_senha.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/",
+    "title": "Gestão Base Instalada",
+    "print": "prints/009_home.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/dashboard",
+    "title": "Gestão Base Instalada",
+    "print": "prints/010_dashboard.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/base-instalada",
+    "title": "Gestão Base Instalada",
+    "print": "prints/011_base_instalada.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/base-instalada/geral",
+    "title": "Gestão Base Instalada",
+    "print": "prints/012_base_instalada_geral.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/ativos",
+    "title": "Gestão Base Instalada",
+    "print": "prints/013_ativos.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/clientes",
+    "title": "Gestão Base Instalada",
+    "print": "prints/014_clientes.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/clientes#novo",
+    "title": "clientes — Novo",
+    "print": "prints/015_clientes_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/contratos",
+    "title": "Gestão Base Instalada",
+    "print": "prints/016_contratos.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/contratos#novo",
+    "title": "contratos — Novo",
+    "print": "prints/017_contratos_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/projetos",
+    "title": "Gestão Base Instalada",
+    "print": "prints/018_projetos.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/projetos#novo",
+    "title": "projetos — Novo",
+    "print": "prints/019_projetos_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/localidades",
+    "title": "Gestão Base Instalada",
+    "print": "prints/020_localidades.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/eventos-dominio",
+    "title": "Gestão Base Instalada",
+    "print": "prints/021_eventos_dominio.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros",
+    "title": "Gestão Base Instalada",
+    "print": "prints/022_cadastros.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/fabricantes",
+    "title": "Gestão Base Instalada",
+    "print": "prints/023_cadastros_fabricantes.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/fabricantes#novo",
+    "title": "cadastros_fabricantes — Novo",
+    "print": "prints/024_cadastros_fabricantes_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/tecnologias",
+    "title": "Gestão Base Instalada",
+    "print": "prints/025_cadastros_tecnologias.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/tecnologias#novo",
+    "title": "cadastros_tecnologias — Novo",
+    "print": "prints/026_cadastros_tecnologias_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/tipos-ativo",
+    "title": "Gestão Base Instalada",
+    "print": "prints/027_cadastros_tipos_ativo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/tipos-ativo#novo",
+    "title": "cadastros_tipos_ativo — Novo",
+    "print": "prints/028_cadastros_tipos_ativo_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/modelos-ativo",
+    "title": "Gestão Base Instalada",
+    "print": "prints/029_cadastros_modelos_ativo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/cadastros/modelos-ativo#novo",
+    "title": "cadastros_modelos_ativo — Novo",
+    "print": "prints/030_cadastros_modelos_ativo_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/users",
+    "title": "Gestão Base Instalada",
+    "print": "prints/031_config_usuarios.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/users#novo",
+    "title": "config_usuarios — Novo",
+    "print": "prints/032_config_usuarios_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/roles",
+    "title": "Gestão Base Instalada",
+    "print": "prints/033_config_papeis_permissoes.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/roles#novo",
+    "title": "config_papeis_permissoes — Novo",
+    "print": "prints/034_config_papeis_permissoes_novo.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/auth",
+    "title": "Gestão Base Instalada",
+    "print": "prints/035_config_autenticacao_ad.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/bus",
+    "title": "Gestão Base Instalada",
+    "print": "prints/036_config_business_units.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/smtp",
+    "title": "Gestão Base Instalada",
+    "print": "prints/037_config_email_smtp.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/audit",
+    "title": "Gestão Base Instalada",
+    "print": "prints/038_config_auditoria.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/settings/security",
+    "title": "Gestão Base Instalada",
+    "print": "prints/039_config_seguranca.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/aprovacoes/usuarios",
+    "title": "Gestão Base Instalada",
+    "print": "prints/040_aprovacoes_usuarios.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/ativos/673/dossie",
+    "title": "Gestão Base Instalada",
+    "print": "prints/041_ativos_dossie.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/ativos/757/dossie",
+    "title": "Gestão Base Instalada",
+    "print": "prints/042_ativos_dossie_2.png",
+    "status": "ok",
+    "error": null
+  },
+  {
+    "url": "http://localhost:5173/contratos/318/dossie",
+    "title": "Gestão Base Instalada",
+    "print": "prints/043_contratos_dossie.png",
+    "status": "ok",
+    "error": null
+  }
+]
