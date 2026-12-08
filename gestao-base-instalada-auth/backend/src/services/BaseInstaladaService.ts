@@ -1,16 +1,20 @@
 import db from '../config/db';
 import { AuditService } from './AuditService';
-import { computeFieldChanges } from '../utils/domainEventDiff';
+import { calendarDay, computeFieldChanges } from '../utils/domainEventDiff';
 import { EntitySnapshotService } from './EntitySnapshotService';
 import type { OperationalScope } from './OperationalScopeService';
+import { cicloCodigoYear, todaySaoPaulo } from '../utils/saoPauloTime';
 import type { Knex } from 'knex';
+import { versionedUpdate } from '../utils/concurrency';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const VALID_STATUSES = ['PENDENTE', 'EM_IMPLANTACAO', 'ATIVO', 'EM_PROCESSO_DEVOLUCAO', 'DEVOLVIDO', 'INATIVO', 'CANCELADO'] as const;
 const VALID_STATUS_OPERACIONAL = ['BACKUP', 'EM_MANUTENCAO', 'ALOCADO'] as const;
 const VALID_MONITORAMENTO = ['SIM', 'NAO'] as const;
-const VALID_MOTIVO_MONITORAMENTO = ['UBS', 'REDE', 'NAO_COMUNICAVEL', 'OUTRO'] as const;
+// D-14: a opção era gravada como "UBS" por engano; o valor correto é "USB" (nenhum ciclo tinha motivo preenchido).
+const VALID_MOTIVO_MONITORAMENTO = ['USB', 'REDE', 'NAO_COMUNICAVEL', 'OUTRO'] as const;
+const MSG_MOTIVO_MONITORAMENTO_OBRIGATORIO = 'Informe o motivo quando o monitoramento for “Não”.';
 const VALID_SITUACAO = ['ATIVO', 'ENCERRADO'] as const;
 const VALID_STATUS_ENCERRAMENTO = ['DEVOLVIDO', 'INATIVO', 'CANCELADO'] as const;
 const ALLOWED_SORT = ['ciclo_codigo', 'status', 'situacao', 'data_inicio', 'data_fim', 'created_at', 'ativo_id', 'cliente_id', 'projeto_id', 'contrato_id'];
@@ -485,6 +489,7 @@ export class BaseInstaladaService {
         .select(
           db.raw(`COUNT(DISTINCT c.ativo_id)                                                        AS total_ativos`),
           db.raw(`COUNT(c.id)                                                                       AS total_ciclos`),
+          // D-15: "Ciclos ativos" conta só o STATUS Ativo (não a situação).
           db.raw(`SUM(CASE WHEN c.status = 'ATIVO'                  THEN 1 ELSE 0 END)              AS ciclos_ativos`),
           db.raw(`SUM(CASE WHEN c.status = 'PENDENTE'               THEN 1 ELSE 0 END)              AS pendentes`),
           db.raw(`SUM(CASE WHEN c.status = 'EM_IMPLANTACAO'         THEN 1 ELSE 0 END)              AS em_implantacao`),
@@ -570,11 +575,13 @@ export class BaseInstaladaService {
         'p.codigo_projeto',
         'p.nome_projeto',
         'p.status as projeto_status',
-        db.raw(`SUM(CASE WHEN c.status = 'PENDENTE'               THEN 1 ELSE 0 END) as pendente`),
-        db.raw(`SUM(CASE WHEN c.status = 'EM_IMPLANTACAO'         THEN 1 ELSE 0 END) as em_implantacao`),
-        db.raw(`SUM(CASE WHEN c.status = 'ATIVO'                  THEN 1 ELSE 0 END) as ativo`),
-        db.raw(`SUM(CASE WHEN c.status = 'EM_PROCESSO_DEVOLUCAO'  THEN 1 ELSE 0 END) as em_processo_devolucao`),
-        db.raw('COUNT(c.id) as total_ciclos'),
+        // DISTINCT: o join com os clientes repete cada ciclo uma vez por cliente vinculado
+        // (projeto com 2 clientes mostrava o dobro de equipamentos).
+        db.raw(`COUNT(DISTINCT CASE WHEN c.status = 'PENDENTE'              THEN c.id END) as pendente`),
+        db.raw(`COUNT(DISTINCT CASE WHEN c.status = 'EM_IMPLANTACAO'        THEN c.id END) as em_implantacao`),
+        db.raw(`COUNT(DISTINCT CASE WHEN c.status = 'ATIVO'                 THEN c.id END) as ativo`),
+        db.raw(`COUNT(DISTINCT CASE WHEN c.status = 'EM_PROCESSO_DEVOLUCAO' THEN c.id END) as em_processo_devolucao`),
+        db.raw('COUNT(DISTINCT c.id) as total_ciclos'),
         // CNPJs agregados (podem ser vários clientes por projeto)
         db.raw(`GROUP_CONCAT(DISTINCT cl.cnpj ORDER BY cl.cnpj SEPARATOR ',') as cnpjs_raw`),
         db.raw(`GROUP_CONCAT(DISTINCT cl.razao_social ORDER BY cl.razao_social SEPARATOR ' | ') as clientes_nomes`)
@@ -618,6 +625,8 @@ export class BaseInstaladaService {
 
     const query = db('base_instalada_ciclos as bic')
       .leftJoin('ativos as a', 'bic.ativo_id', 'a.id')
+      .leftJoin('fabricantes as fab', 'a.fabricante_id', 'fab.id')
+      .leftJoin('modelos_ativo as mod', 'a.modelo_id', 'mod.id')
       .leftJoin('clientes as cli', 'bic.cliente_id', 'cli.id')
       .leftJoin('projetos as p', 'bic.projeto_id', 'p.id')
       .leftJoin('contratos as c', 'bic.contrato_id', 'c.id')
@@ -681,8 +690,11 @@ export class BaseInstaladaService {
         'bic.troca_tecnica', 'bic.ciclo_substituto_id',
         'bic.data_inicio', 'bic.data_fim',
         'bic.created_at', 'bic.updated_at',
+        // Usados pela exportação (as colunas saíam vazias sem eles)
+        'bic.nf_saida', 'bic.parcela_total', 'bic.parcela_atual', 'bic.valor_amortizacao',
         'a.descricao as ativo_descricao',
         'a.numero_serie', 'a.patrimonio',
+        'fab.nome as fabricante_nome', 'mod.nome as modelo_nome',
         'cli.razao_social as cliente_razao_social',
         'p.codigo_projeto', 'p.nome_projeto as projeto_nome',
         'c.numero_contrato', 'c.tipo as tipo_contrato',
@@ -801,7 +813,7 @@ export class BaseInstaladaService {
     }
 
     if (!payload.ativo_id) {
-      throw Object.assign(new Error('Ativo é obrigatório.'), { status: 400 });
+      throw Object.assign(new Error('Ativo é obrigatório.'), { status: 400, field: 'ativo_id' });
     }
 
     const status = payload.status && VALID_STATUSES.includes(payload.status as any)
@@ -810,9 +822,9 @@ export class BaseInstaladaService {
 
     // Non-PENDENTE status requires cliente/projeto/contrato
     if (status !== 'PENDENTE') {
-      if (!payload.cliente_id) throw Object.assign(new Error('Cliente é obrigatório para este status.'), { status: 400 });
-      if (!payload.projeto_id) throw Object.assign(new Error('Projeto é obrigatório para este status.'), { status: 400 });
-      if (!payload.contrato_id) throw Object.assign(new Error('Contrato é obrigatório para este status.'), { status: 400 });
+      if (!payload.cliente_id) throw Object.assign(new Error('Cliente é obrigatório para este status.'), { status: 400, field: 'cliente_id' });
+      if (!payload.projeto_id) throw Object.assign(new Error('Projeto é obrigatório para este status.'), { status: 400, field: 'projeto_id' });
+      if (!payload.contrato_id) throw Object.assign(new Error('Contrato é obrigatório para este status.'), { status: 400, field: 'contrato_id' });
     }
 
     const monitoramento = payload.monitoramento ? toBool(payload.monitoramento) : false;
@@ -820,7 +832,7 @@ export class BaseInstaladaService {
 
     if (!monitoramento && !payload.motivo_monitoramento) {
       throw Object.assign(
-        new Error('Motivo de monitoramento é obrigatório quando monitoramento = NAO.'),
+        new Error(MSG_MOTIVO_MONITORAMENTO_OBRIGATORIO),
         { status: 400 }
       );
     }
@@ -848,10 +860,10 @@ export class BaseInstaladaService {
       .first();
 
     if (!ativo) {
-      throw Object.assign(new Error('Ativo não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+      throw Object.assign(new Error('Ativo não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'ativo_id' });
     }
     if (ativo.status !== 'ATIVO') {
-      throw Object.assign(new Error('O ativo informado não está ativo.'), { status: 400 });
+      throw Object.assign(new Error('O ativo informado não está ativo.'), { status: 400, field: 'ativo_id' });
     }
 
     // Validate entities if provided
@@ -880,7 +892,7 @@ export class BaseInstaladaService {
       throw Object.assign(new Error('Chave de acesso NFe deve ter 44 dígitos.'), { status: 400 });
     }
 
-    const dataInicio = payload.data_inicio || new Date().toISOString().substring(0, 10);
+    const dataInicio = payload.data_inicio || todaySaoPaulo();
 
     // Transactional insert with cycle uniqueness check
     return await db.transaction(async (trx: Knex.Transaction) => {
@@ -904,8 +916,7 @@ export class BaseInstaladaService {
           newValues: { ativo_id: payload.ativo_id, business_unit_id: businessUnitId }
         });
         throw Object.assign(
-          new Error('Este ativo já possui um ciclo ativo. Encerre o ciclo atual antes de criar um novo.'),
-          { status: 409 }
+          new Error('Este ativo já possui um ciclo ativo. Encerre o ciclo atual antes de criar um novo.'), { status: 409, field: 'ativo_id' }
         );
       }
 
@@ -1079,7 +1090,7 @@ export class BaseInstaladaService {
     if (!newMonitoramento) {
       if (!newMotivoMonitoramento) {
         throw Object.assign(
-          new Error('Motivo de monitoramento é obrigatório quando monitoramento = NAO.'),
+          new Error(MSG_MOTIVO_MONITORAMENTO_OBRIGATORIO),
           { status: 400 }
         );
       }
@@ -1187,6 +1198,12 @@ export class BaseInstaladaService {
           targetLocalidadeId
         );
       }
+    } else if (payload.localidade_id != null && norm(payload.localidade_id) !== norm(row.localidade_id)) {
+      // Troca só da localidade: sem isto aceitava localidade de outra BU, inativa ou de outro cliente.
+      const { LocalidadesService } = await import('./LocalidadesService');
+      await LocalidadesService.validateForCiclo(
+        Number(payload.localidade_id), businessUnitId, row.cliente_id ? Number(row.cliente_id) : null,
+      );
     }
 
     // Always apply the link values that were explicitly included in the payload
@@ -1197,7 +1214,7 @@ export class BaseInstaladaService {
 
     if (Object.keys(updates).length === 0) return;
 
-    await db('base_instalada_ciclos').where({ id }).update(updates);
+    await versionedUpdate(db, 'base_instalada_ciclos', { id }, (payload as any).version, updates);
 
     await AuditService.log({
       actorUserId:    actorId,
@@ -1314,6 +1331,7 @@ export class BaseInstaladaService {
     const genericFields = Object.keys(updates).filter(k => !DEDICATED_FIELDS.has(k));
     const genericChanges = computeFieldChanges(row, updates, genericFields, {
       numericFields: ['valor_amortizacao', 'saldo_residual'],
+      booleanFields: ['monitoramento'],
     });
     if (genericChanges.length > 0) {
       await DomainEventService.recordEvent({
@@ -1506,6 +1524,9 @@ export class BaseInstaladaService {
     if (!payload.motivoEncerramento || !payload.motivoEncerramento.trim()) {
       throw Object.assign(new Error('Motivo de encerramento é obrigatório.'), { status: 400 });
     }
+    if (payload.motivoEncerramento.trim().length > 500) {
+      throw Object.assign(new Error('Motivo de encerramento deve ter no máximo 500 caracteres.'), { status: 400, field: 'motivoEncerramento' });
+    }
 
     if (payload.statusFinal === 'DEVOLVIDO' && !payload.nf_devolucao && !payload.observacao) {
       throw Object.assign(
@@ -1514,13 +1535,14 @@ export class BaseInstaladaService {
       );
     }
 
-    const now = new Date();
-    const dataFim = now.toISOString().substring(0, 10);
+    const dataFim = todaySaoPaulo();
 
     const updateData: Record<string, any> = {
       status: payload.statusFinal,
       situacao: 'ENCERRADO',
       data_fim: dataFim,
+      // O motivo ia só para a auditoria e o evento; o ciclo ficava sem ele.
+      motivo_encerramento: payload.motivoEncerramento.trim(),
     };
 
     if (payload.nf_devolucao) updateData.nf_devolucao = payload.nf_devolucao;
@@ -1546,7 +1568,7 @@ export class BaseInstaladaService {
         status: payload.statusFinal,
         situacao: 'ENCERRADO',
         data_fim: dataFim,
-        motivo_encerramento: payload.motivoEncerramento,
+        motivo_encerramento: payload.motivoEncerramento.trim(),
         observacao: payload.observacao,
         nf_devolucao: payload.nf_devolucao,
       }
@@ -1562,7 +1584,7 @@ export class BaseInstaladaService {
       localidadeId: row.localidade_id ?? null, actorUserId: actorId,
       payload: {
         ...cicloSnapshotEncerrado,
-        statusFinal: payload.statusFinal, motivo: payload.motivoEncerramento, dataFim,
+        statusFinal: payload.statusFinal, motivo: payload.motivoEncerramento.trim(), dataFim,
       },
     });
   }
@@ -1598,7 +1620,7 @@ export class BaseInstaladaService {
     await db('base_instalada_ciclos').where({ id }).update({
       status: 'CANCELADO',
       situacao: 'ENCERRADO',
-      data_fim: now.toISOString().substring(0, 10),
+      data_fim: todaySaoPaulo(now), // dia de São Paulo (em UTC, das 21h à meia-noite gravava o dia seguinte)
       deleted_at: now,
     });
 
@@ -1640,7 +1662,7 @@ export class BaseInstaladaService {
   // ─── Private helpers ──────────────────────────────────────────────────────
 
   private static async generateCicloCodigo(trx: Knex.Transaction): Promise<string> {
-    const year = new Date().getFullYear();
+    const year = cicloCodigoYear();
     const result = await trx.raw(
       `SELECT COALESCE(MAX(CAST(SUBSTRING_INDEX(ciclo_codigo, '-', -1) AS UNSIGNED)), 0) + 1 AS next_seq
        FROM base_instalada_ciclos
@@ -1664,10 +1686,10 @@ export class BaseInstaladaService {
         .whereNull('deleted_at')
         .first();
       if (!cliente) {
-        throw Object.assign(new Error('Cliente não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+        throw Object.assign(new Error('Cliente não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'cliente_id' });
       }
       if (cliente.status !== 'ATIVO') {
-        throw Object.assign(new Error('O cliente informado não está ativo.'), { status: 400 });
+        throw Object.assign(new Error('O cliente informado não está ativo.'), { status: 400, field: 'cliente_id' });
       }
     }
 
@@ -1677,10 +1699,10 @@ export class BaseInstaladaService {
         .whereNull('deleted_at')
         .first();
       if (!projeto) {
-        throw Object.assign(new Error('Projeto não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+        throw Object.assign(new Error('Projeto não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'projeto_id' });
       }
       if (projeto.status !== 'ATIVO') {
-        throw Object.assign(new Error('O projeto informado não está ativo.'), { status: 400 });
+        throw Object.assign(new Error('O projeto informado não está ativo.'), { status: 400, field: 'projeto_id' });
       }
       if (scope.accessMode === 'PROJECT_RESTRICTED' && !scope.allowedProjectIds.includes(projetoId)) {
         throw Object.assign(new Error('Acesso não autorizado ao projeto informado.'), { status: 403 });
@@ -1693,14 +1715,14 @@ export class BaseInstaladaService {
         .whereNull('deleted_at')
         .first();
       if (!contrato) {
-        throw Object.assign(new Error('Contrato não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+        throw Object.assign(new Error('Contrato não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'contrato_id' });
       }
       if (contrato.status !== 'ATIVO') {
-        throw Object.assign(new Error('O contrato informado não está ativo.'), { status: 400 });
+        throw Object.assign(new Error('O contrato informado não está ativo.'), { status: 400, field: 'contrato_id' });
       }
 
       if (projetoId && Number(contrato.projeto_id) !== projetoId) {
-        throw Object.assign(new Error('O contrato informado não pertence ao projeto selecionado.'), { status: 400 });
+        throw Object.assign(new Error('O contrato informado não pertence ao projeto selecionado.'), { status: 400, field: 'contrato_id' });
       }
     }
 
@@ -1710,7 +1732,7 @@ export class BaseInstaladaService {
         .whereNull('deleted_at')
         .first();
       if (!clienteProjeto) {
-        throw Object.assign(new Error('O cliente não está vinculado ao projeto selecionado.'), { status: 400 });
+        throw Object.assign(new Error('O cliente não está vinculado ao projeto selecionado.'), { status: 400, field: 'cliente_id' });
       }
     }
 
@@ -1720,7 +1742,7 @@ export class BaseInstaladaService {
         .whereNull('deleted_at')
         .first();
       if (!clienteContrato) {
-        throw Object.assign(new Error('O cliente não está vinculado ao contrato selecionado.'), { status: 400 });
+        throw Object.assign(new Error('O cliente não está vinculado ao contrato selecionado.'), { status: 400, field: 'cliente_id' });
       }
     }
 
@@ -1734,8 +1756,7 @@ export class BaseInstaladaService {
   private static async validateCicloSubstituto(cicloSubstitutoId: number, businessUnitId: number, currentCicloId?: number): Promise<void> {
     if (currentCicloId !== undefined && cicloSubstitutoId === currentCicloId) {
       throw Object.assign(
-        new Error('O ciclo substituto não pode ser o próprio ciclo.'),
-        { status: 400 }
+        new Error('O ciclo substituto não pode ser o próprio ciclo.'), { status: 400, field: 'ciclo_substituto_id' }
       );
     }
     const sub = await db('base_instalada_ciclos')
@@ -1744,14 +1765,12 @@ export class BaseInstaladaService {
       .first();
     if (!sub) {
       throw Object.assign(
-        new Error('Ciclo substituto não encontrado ou não pertence à Business Unit ativa.'),
-        { status: 400 }
+        new Error('Ciclo substituto não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'ciclo_substituto_id' }
       );
     }
     if (sub.situacao !== 'ATIVO') {
       throw Object.assign(
-        new Error('O ciclo substituto informado não está ativo.'),
-        { status: 400 }
+        new Error('O ciclo substituto informado não está ativo.'), { status: 400, field: 'ciclo_substituto_id' }
       );
     }
   }
@@ -1856,8 +1875,9 @@ export class BaseInstaladaService {
         ciclo_codigo: row.ciclo_codigo,
         status_atual: row.status,
         situacao: row.situacao,
-        data_inicio: row.data_inicio ? String(row.data_inicio).substring(0, 10) : null,
-        data_fim: row.data_fim ? String(row.data_fim).substring(0, 10) : null,
+        // O driver devolve Date: String(Date) dava "Mon Jun 01" em vez de "2026-06-01".
+        data_inicio: row.data_inicio ? calendarDay(row.data_inicio) : null,
+        data_fim: row.data_fim ? calendarDay(row.data_fim) : null,
       },
       timeline,
       resumo,

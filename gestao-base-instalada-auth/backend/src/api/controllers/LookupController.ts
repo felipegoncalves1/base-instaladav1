@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import db from '../../config/db';
 import type { OperationalScope } from '../../services/OperationalScopeService';
@@ -56,7 +56,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup ativos.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de ativos.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de ativos.');
     }
   }
 
@@ -91,7 +91,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup clientes.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de clientes.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de clientes.');
     }
   }
 
@@ -145,7 +145,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup projetos.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de projetos.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de projetos.');
     }
   }
 
@@ -193,7 +193,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup contratos.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de contratos.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de contratos.');
     }
   }
 
@@ -255,7 +255,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup modelos de ativo.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de modelos.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de modelos.');
     }
   }
 
@@ -280,7 +280,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup localidades.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de localidades.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de localidades.');
     }
   }
 
@@ -309,7 +309,7 @@ export class LookupController {
       const data = rows.map((r: any) => ({ id: r.id, label: r.nome, meta: { codigo_terceiros: r.codigo_terceiros } }));
       sendSuccess(res, data, 'Lookup fabricantes.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de fabricantes.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de fabricantes.');
     }
   }
 
@@ -338,7 +338,7 @@ export class LookupController {
       const data = rows.map((r: any) => ({ id: r.id, label: r.nome, meta: { codigo_terceiros: r.codigo_terceiros } }));
       sendSuccess(res, data, 'Lookup tecnologias.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de tecnologias.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de tecnologias.');
     }
   }
 
@@ -367,7 +367,7 @@ export class LookupController {
       const data = rows.map((r: any) => ({ id: r.id, label: r.nome, meta: { codigo_terceiros: r.codigo_terceiros } }));
       sendSuccess(res, data, 'Lookup tipos de ativo.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de tipos de ativo.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de tipos de ativo.');
     }
   }
 
@@ -418,7 +418,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup filiais.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de filiais.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de filiais.');
     }
   }
 
@@ -500,7 +500,7 @@ export class LookupController {
       }));
       sendSuccess(res, data, 'Lookup ciclos substituíveis.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro no lookup de ciclos substituíveis.', null, 500);
+      sendServiceError(res, err, 'Erro no lookup de ciclos substituíveis.');
     }
   }
 }

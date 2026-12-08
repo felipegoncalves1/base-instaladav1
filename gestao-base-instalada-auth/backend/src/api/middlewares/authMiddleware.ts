@@ -85,11 +85,16 @@ export function authorizePermission(moduleName: string, action: 'create' | 'read
 
     const businessUnitIdHeader = req.headers['x-business-unit-id'];
     if (!businessUnitIdHeader) {
-      const adminRole = await db('roles').where({ name: 'Administrador' }).first();
+      // Só vínculo, perfil e BU não excluídos autorizam: antes, um administrador
+      // removido de todas as BUs continuava passando como "Administrador global".
+      const adminRole = await db('roles').where({ name: 'Administrador' }).whereNull('deleted_at').first();
       const hasGlobalAdmin = adminRole
-        ? await db('user_business_units')
-          .where({ user_id: req.user.id, role_id: adminRole.id })
-          .first()
+        ? await db('user_business_units as ub')
+          .join('business_units as bu', 'bu.id', 'ub.business_unit_id')
+          .where({ 'ub.user_id': req.user.id, 'ub.role_id': adminRole.id })
+          .whereNull('ub.deleted_at')
+          .whereNull('bu.deleted_at')
+          .first('ub.id')
         : null;
 
       if (hasGlobalAdmin) {
@@ -110,9 +115,14 @@ export function authorizePermission(moduleName: string, action: 'create' | 'read
     const businessUnitId = Number.parseInt(String(businessUnitIdHeader), 10);
 
     try {
-      const assignment = await db('user_business_units')
-        .where({ user_id: req.user.id, business_unit_id: businessUnitId })
-        .first();
+      const assignment = await db('user_business_units as ub')
+        .join('business_units as bu', 'bu.id', 'ub.business_unit_id')
+        .join('roles as r', 'r.id', 'ub.role_id')
+        .where({ 'ub.user_id': req.user.id, 'ub.business_unit_id': businessUnitId })
+        .whereNull('ub.deleted_at')
+        .whereNull('bu.deleted_at')
+        .whereNull('r.deleted_at')
+        .first('ub.role_id');
 
       if (!assignment) {
         await AuditService.log({
@@ -131,7 +141,7 @@ export function authorizePermission(moduleName: string, action: 'create' | 'read
 
       updateRequestContext({ businessUnitId });
 
-      const permission = await db('permissions').where({ module_name: moduleName }).first();
+      const permission = await db('permissions').where({ module_name: moduleName }).whereNull('deleted_at').first();
       if (!permission) {
         sendError(res, 'Módulo de permissão não mapeado.', [], 500, 'PERMISSION_MODULE_NOT_FOUND');
         return;
@@ -139,6 +149,7 @@ export function authorizePermission(moduleName: string, action: 'create' | 'read
 
       const rolePermission = await db('role_permissions')
         .where({ role_id: assignment.role_id, permission_id: permission.id })
+        .whereNull('deleted_at')
         .first();
 
       if (!rolePermission) {

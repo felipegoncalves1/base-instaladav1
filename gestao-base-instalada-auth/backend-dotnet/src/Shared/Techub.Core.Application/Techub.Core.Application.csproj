@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Núcleo de aplicação comum às aplicações Techub (empacotável como NuGet interno). Sem ASP.NET nem EF Core. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Techub.Core.Application</PackageId>
+    <Description>Abstrações de aplicação comuns das aplicações Techub: Result/Result&lt;T&gt; com erros por campo, PagedResult, usuário/BU/requisição correntes, relógio, unidade de trabalho, repositório, permissões, validação (FluentValidation), Optional&lt;T&gt; para PATCH e mascaramento de dados sensíveis.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Techub.Core.Domain\Techub.Core.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+  </ItemGroup>
+
+</Project>

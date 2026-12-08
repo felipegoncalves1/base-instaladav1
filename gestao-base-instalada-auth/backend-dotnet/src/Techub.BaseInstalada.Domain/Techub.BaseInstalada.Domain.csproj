@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Domínio da Base Instalada: entidades (uma por tabela) e regras. Só depende do Techub.Core.Domain. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\Techub.Core.Domain\Techub.Core.Domain.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -24,7 +24,8 @@ export interface Ativo {
   modelo_codigo_terceiros?: string | null;
   tipo_ativo_nome?: string;
   tipo_ativo_codigo_terceiros?: string | null;
-  localidade_atual_nome?: string | null;
+  /** Loja (Cliente) do ciclo ATIVO, "código — Nome Fantasia" (bloco B08 — AJ-BI-01, no lugar da Localidade). */
+  loja_atual?: string | null;
 }
 
 export interface ListAtivosParams {
@@ -60,6 +61,39 @@ export interface UpdateAtivoPayload {
   numero_serie_logico?: string;
   patrimonio?: string;
   status?: string;
+  version?: number;
+}
+
+/** Linha do relatório de verificação de Contratos e Ativos (ABI-12). */
+export interface ConversaoAtivosItem {
+  business_unit_id: number;
+  empresa: string | null;
+  cadastro: 'Contrato' | 'Ativo';
+  id: number;
+  campo: string;
+  valor: string | null;
+  tamanho: number;
+  motivos: string[];
+  descricao_motivos: string[];
+}
+
+export interface ConversaoAtivosRelatorio {
+  conversao_executada: boolean;
+  conversao_executada_em: string | null;
+  contratos_a_normalizar: number;
+  ativos_a_normalizar: number;
+  ativos_a_baixar: number;
+  ativos_em_manutencao_a_ativar: number;
+  itens: ConversaoAtivosItem[];
+}
+
+export interface ConversaoAtivosResultado {
+  contratos_normalizados: number;
+  ativos_normalizados: number;
+  ativos_baixados: number;
+  ativos_ativados: number;
+  ciclos_em_manutencao: number;
+  executada_em: string;
 }
 
 function buildParams(params: ListAtivosParams): Record<string, any> {
@@ -84,10 +118,34 @@ export const ativosService = {
     api.get('/v1/ativos', { params: buildParams(params) }),
   getById: (id: number) =>
     api.get(`/v1/ativos/${id}`),
+  getDossie: (id: number | string) => api.get(`/v1/ativos/${id}/dossie`),
+  /** Importação por planilha: prévia classificada (não grava). */
+  importarPrevia: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.post('/v1/ativos/importar/previa', form, { timeout: 120000 });
+  },
+  /** Grava só as linhas válidas (novas e substituições). */
+  importar: (file: File, justificativa?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (justificativa) form.append('justificativa', justificativa);
+    return api.post('/v1/ativos/importar', form, { timeout: 300000 });
+  },
   create: (payload: CreateAtivoPayload) =>
     api.post('/v1/ativos', payload),
   update: (id: number, payload: UpdateAtivoPayload) =>
     api.put(`/v1/ativos/${id}`, payload),
+  /** Baixa (ABI-12): só a situação passa a Baixado; recusada com ciclo não encerrado. */
   delete: (id: number) =>
     api.delete(`/v1/ativos/${id}`),
+  /** Reverter baixa (ABI-12): o Ativo Baixado volta a Ativo, com justificativa (permissão `ativos_reversao_baixa`). */
+  reverterBaixa: (id: number, justificativa: string, version?: number) =>
+    api.post(`/v1/ativos/${id}/reverter-baixa`, version === undefined ? { justificativa } : { justificativa, version }),
+  /** Relatório de verificação de Contratos e Ativos (ABI-12) — administrador global. */
+  relatorioConversao: () =>
+    api.get<{ success: boolean; data: ConversaoAtivosRelatorio }>('/v1/ativos/conversao'),
+  /** Executa a conversão de Contratos e Ativos (ABI-12) — administrador global. */
+  converter: () =>
+    api.post<{ success: boolean; data: ConversaoAtivosResultado }>('/v1/ativos/conversao'),
 };

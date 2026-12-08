@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import db from '../config/db';
 import { AuditService } from './AuditService';
 import { FileStorageService } from './FileStorageService';
+import type { OperationalScope } from './OperationalScopeService';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -31,6 +32,7 @@ export interface UploadAttachmentPayload {
   buffer: Buffer;
   buId: number;
   actorId: number;
+  scope?: OperationalScope;
 }
 
 export interface ListAttachmentsParams {
@@ -38,16 +40,41 @@ export interface ListAttachmentsParams {
   entityId: number;
   buId: number;
   category?: AttachmentCategory;
+  scope?: OperationalScope;
 }
+
+const CICLO_NAO_ENCONTRADO = 'Ciclo não encontrado ou sem acesso.';
 
 // ─── Service ──────────────────────────────────────────────────────────────────
 
 export class AttachmentsService {
 
+  /**
+   * O ciclo existe na BU e o usuário pode vê-lo (mesma regra do detalhe do ciclo:
+   * acesso restrito só vê ciclos dos projetos liberados ou sem projeto).
+   * Antes, anexos de qualquer projeto da BU ficavam acessíveis.
+   */
+  public static async assertCicloAccess(cicloId: number, buId: number, scope?: OperationalScope): Promise<void> {
+    if (!Number.isInteger(cicloId) || cicloId <= 0) {
+      throw Object.assign(new Error(CICLO_NAO_ENCONTRADO), { status: 404 });
+    }
+    const ciclo = await db('base_instalada_ciclos')
+      .where({ id: cicloId, business_unit_id: buId })
+      .whereNull('deleted_at')
+      .select('id', 'projeto_id')
+      .first();
+    if (!ciclo) throw Object.assign(new Error(CICLO_NAO_ENCONTRADO), { status: 404 });
+    if (scope && scope.accessMode === 'PROJECT_RESTRICTED' &&
+        ciclo.projeto_id !== null &&
+        !scope.allowedProjectIds.includes(Number(ciclo.projeto_id))) {
+      throw Object.assign(new Error('Acesso não autorizado a este ciclo.'), { status: 403 });
+    }
+  }
+
   // ── Upload ────────────────────────────────────────────────────────────────
 
   public static async upload(payload: UploadAttachmentPayload) {
-    const { entityType, entityId, category, originalFileName, mimeType, buffer, buId, actorId } = payload;
+    const { entityType, entityId, category, originalFileName, mimeType, buffer, buId, actorId, scope } = payload;
 
     // Validate category
     if (!ATTACHMENT_CATEGORIES.includes(category as any)) {
@@ -65,13 +92,9 @@ export class AttachmentsService {
       throw Object.assign(new Error('Arquivo excede o tamanho máximo de 10 MB.'), { status: 400 });
     }
 
-    // BU-entity ownership check (ciclos only for now)
+    // BU-entity ownership + project scope check (ciclos only for now)
     if (entityType === 'CICLO') {
-      const ciclo = await db('base_instalada_ciclos')
-        .where({ id: entityId, business_unit_id: buId })
-        .whereNull('deleted_at')
-        .first();
-      if (!ciclo) throw Object.assign(new Error('Ciclo não encontrado ou sem acesso.'), { status: 404 });
+      await this.assertCicloAccess(entityId, buId, scope);
     }
 
     // Build safe stored filename: <uuid>.<ext>
@@ -81,20 +104,27 @@ export class AttachmentsService {
 
     const stored = await FileStorageService.save(subDir, fileName, buffer);
 
-    const [id] = await db('attachments').insert({
-      business_unit_id: buId,
-      entity_type: entityType,
-      entity_id: entityId,
-      category,
-      file_name: stored.fileName,
-      original_file_name: originalFileName,
-      mime_type: mimeType,
-      size_bytes: stored.sizeBytes,
-      storage_path: stored.storagePath,
-      checksum: stored.checksum,
-      uploaded_by: actorId,
-      uploaded_at: db.fn.now(),
-    });
+    let id: number;
+    try {
+      [id] = await db('attachments').insert({
+        business_unit_id: buId,
+        entity_type: entityType,
+        entity_id: entityId,
+        category,
+        file_name: stored.fileName,
+        original_file_name: originalFileName,
+        mime_type: mimeType,
+        size_bytes: stored.sizeBytes,
+        storage_path: stored.storagePath,
+        checksum: stored.checksum,
+        uploaded_by: actorId,
+        uploaded_at: db.fn.now(),
+      });
+    } catch (err) {
+      // Sem o registro, o arquivo gravado ficaria órfão no disco.
+      await FileStorageService.delete(stored.storagePath).catch(() => null);
+      throw err;
+    }
 
     await AuditService.log({
       actorUserId: actorId,
@@ -111,7 +141,9 @@ export class AttachmentsService {
   // ── List ─────────────────────────────────────────────────────────────────
 
   public static async list(params: ListAttachmentsParams) {
-    const { entityType, entityId, buId, category } = params;
+    const { entityType, entityId, buId, category, scope } = params;
+
+    if (entityType === 'CICLO') await this.assertCicloAccess(entityId, buId, scope);
 
     let q = db('attachments as att')
       .where({
@@ -144,18 +176,33 @@ export class AttachmentsService {
     return row;
   }
 
+  /**
+   * Anexo do ciclo da rota, com o ciclo visível ao usuário. Antes o anexo era
+   * achado só pelo id (o cicloId da rota era ignorado).
+   */
+  public static async getForCiclo(id: number, cicloId: number, buId: number, scope?: OperationalScope) {
+    await this.assertCicloAccess(cicloId, buId, scope);
+    if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error('Anexo não encontrado.'), { status: 404 });
+    const row = await db('attachments')
+      .where({ id, business_unit_id: buId, entity_type: 'CICLO', entity_id: cicloId })
+      .whereNull('deleted_at')
+      .first();
+    if (!row) throw Object.assign(new Error('Anexo não encontrado.'), { status: 404 });
+    return row;
+  }
+
   // ── Download ─────────────────────────────────────────────────────────────
 
-  public static async download(id: number, buId: number) {
-    const att = await this.getById(id, buId);
+  public static async download(id: number, cicloId: number, buId: number, scope?: OperationalScope) {
+    const att = await this.getForCiclo(id, cicloId, buId, scope);
     const stream = FileStorageService.readStream(att.storage_path);
     return { stream, att };
   }
 
   // ── Soft delete ───────────────────────────────────────────────────────────
 
-  public static async remove(id: number, buId: number, actorId: number) {
-    const att = await this.getById(id, buId);
+  public static async remove(id: number, cicloId: number, buId: number, actorId: number, scope?: OperationalScope) {
+    const att = await this.getForCiclo(id, cicloId, buId, scope);
 
     await db('attachments').where({ id, business_unit_id: buId }).update({ deleted_at: db.fn.now() });
 

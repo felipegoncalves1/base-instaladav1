@@ -1,6 +1,8 @@
 import db from '../config/db';
 import { WebhookSecretCryptoService } from './WebhookSecretCryptoService';
 import { assertSafeTargetUrl } from '../utils/ssrfGuard';
+import { fieldError } from '../api/errors/AppError';
+import { toStoredJson } from '../utils/storedJson';
 import type {
   CreateSubscriptionParams,
   UpdateSubscriptionParams,
@@ -21,7 +23,7 @@ export class WebhookSubscriptionService {
     await assertSafeTargetUrl(params.targetUrl);
 
     if (!params.secret || params.secret.trim() === '') {
-      throw new Error('secret é obrigatório para criar uma webhook subscription');
+      throw fieldError('secret', 'secret é obrigatório para criar uma webhook subscription');
     }
 
     const secretEncrypted = WebhookSecretCryptoService.encrypt(params.secret);
@@ -32,16 +34,16 @@ export class WebhookSubscriptionService {
       description:          params.description ?? null,
       event_type:           params.eventType,
       status_filter:        params.statusFilter ?? null,
-      filter_json:          params.filterJson ? JSON.stringify(params.filterJson) : null,
+      filter_json:          toStoredJson(params.filterJson, 'filterJson'),
       target_url:           params.targetUrl,
       http_method:          params.httpMethod ?? 'POST',
-      headers_json:         params.headersJson ? JSON.stringify(params.headersJson) : null,
+      headers_json:         toStoredJson(params.headersJson, 'headersJson'),
       secret_encrypted:     secretEncrypted,
       signature_algorithm:  params.signatureAlgorithm ?? 'HMAC-SHA256',
       is_active:            params.isActive ?? true,
       timeout_ms:           params.timeoutMs ?? 10000,
       max_retries:          params.maxRetries ?? 5,
-      retry_strategy_json:  params.retryStrategyJson ? JSON.stringify(params.retryStrategyJson) : null,
+      retry_strategy_json:  toStoredJson(params.retryStrategyJson, 'retryStrategyJson'),
       created_by:           params.createdBy ?? null,
       updated_by:           params.createdBy ?? null,
     });
@@ -106,22 +108,32 @@ export class WebhookSubscriptionService {
 
     if (!existing) return null;
 
-    if (params.targetUrl) await assertSafeTargetUrl(params.targetUrl);
+    // Campo enviado é conferido mesmo vazio: antes `targetUrl: ""` (ou null) era gravado sem
+    // conferência e cada entrega falhava depois; `name: null` virava erro do banco (500).
+    if (params.name !== undefined && (typeof params.name !== 'string' || params.name.trim() === '')) {
+      throw fieldError('name', 'name é obrigatório.');
+    }
+    if (params.targetUrl !== undefined) {
+      if (typeof params.targetUrl !== 'string' || params.targetUrl.trim() === '') {
+        throw fieldError('targetUrl', 'targetUrl é obrigatório.');
+      }
+      await assertSafeTargetUrl(params.targetUrl);
+    }
 
     const updates: Record<string, unknown> = {};
 
     if (params.name         !== undefined) updates.name         = params.name;
     if (params.description  !== undefined) updates.description  = params.description;
     if (params.statusFilter !== undefined) updates.status_filter = params.statusFilter;
-    if (params.filterJson   !== undefined) updates.filter_json  = params.filterJson ? JSON.stringify(params.filterJson) : null;
+    if (params.filterJson   !== undefined) updates.filter_json  = toStoredJson(params.filterJson, 'filterJson');
     if (params.targetUrl    !== undefined) updates.target_url   = params.targetUrl;
     if (params.httpMethod   !== undefined) updates.http_method  = params.httpMethod;
-    if (params.headersJson  !== undefined) updates.headers_json = params.headersJson ? JSON.stringify(params.headersJson) : null;
+    if (params.headersJson  !== undefined) updates.headers_json = toStoredJson(params.headersJson, 'headersJson');
     if (params.isActive     !== undefined) updates.is_active    = params.isActive;
     if (params.timeoutMs    !== undefined) updates.timeout_ms   = params.timeoutMs;
     if (params.maxRetries   !== undefined) updates.max_retries  = params.maxRetries;
     if (params.retryStrategyJson !== undefined) {
-      updates.retry_strategy_json = params.retryStrategyJson ? JSON.stringify(params.retryStrategyJson) : null;
+      updates.retry_strategy_json = toStoredJson(params.retryStrategyJson, 'retryStrategyJson');
     }
     if (params.secret && params.secret.trim() !== '') {
       updates.secret_encrypted = WebhookSecretCryptoService.encrypt(params.secret);
@@ -223,15 +235,33 @@ function matchesStatusFilter(sub: WebhookSubscriptionRow, data: Record<string, u
   return allowed.some((value) => value.toLowerCase() === String(candidate).toLowerCase());
 }
 
-function matchesFilterJson(sub: WebhookSubscriptionRow, data: Record<string, unknown>): boolean {
-  if (!sub.filter_json || !sub.filter_json.trim()) return true;
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  let conditions: Record<string, unknown>;
+/**
+ * Condições do `filter_json`, ou nulo = sem filtro. Só um objeto JSON filtra: `null` (o texto
+ * "null" fazia o `Object.entries(null)` lançar e o evento travava na fila), lista, número etc.
+ * valem "sem filtro", como o filtro mal formado. Texto JSON que contém um objeto (a tela manda o
+ * filtro como texto e ele é gravado com mais uma camada de aspas) é lido como esse objeto.
+ */
+export function parseFilterConditions(filterJson: string | null | undefined): Record<string, unknown> | null {
+  if (!filterJson || !String(filterJson).trim()) return null;
+
+  let parsed: unknown;
   try {
-    conditions = JSON.parse(sub.filter_json);
+    parsed = JSON.parse(filterJson);
+    if (typeof parsed === 'string' && parsed.trim()) parsed = JSON.parse(parsed);
   } catch {
-    return true; // malformed filter — don't silently block delivery
+    return null; // malformed filter — don't silently block delivery
   }
+
+  return isPlainObject(parsed) ? parsed : null;
+}
+
+function matchesFilterJson(sub: WebhookSubscriptionRow, data: Record<string, unknown>): boolean {
+  const conditions = parseFilterConditions(sub.filter_json);
+  if (!conditions) return true;
 
   return Object.entries(conditions).every(([key, expected]) => {
     const actual = data[key];

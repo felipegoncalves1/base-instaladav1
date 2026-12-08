@@ -1,7 +1,9 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { ClientesService } from '../../services/ClientesService';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import db from '../../config/db';
+import { attachVersion } from '../../utils/concurrency';
 
 export class ClientesController {
   static async listClientes(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -24,7 +26,7 @@ export class ClientesController {
 
       sendSuccess(res, result, 'Clientes listados com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar clientes.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar clientes.');
     }
   }
 
@@ -35,9 +37,10 @@ export class ClientesController {
       const id = Number(req.params.id);
 
       const row = await ClientesService.getClienteById(id, buId, scope);
+      await attachVersion(db, 'clientes', row as any); // versão para o conflito de edição
       sendSuccess(res, row, 'Cliente encontrado.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao buscar cliente.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao buscar cliente.');
     }
   }
 
@@ -50,7 +53,7 @@ export class ClientesController {
       const result = await ClientesService.createCliente(buId, req.body, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, result, 'Cliente criado com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao criar cliente.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao criar cliente.');
     }
   }
 
@@ -64,7 +67,7 @@ export class ClientesController {
       await ClientesService.updateCliente(id, buId, req.body, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Cliente atualizado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar cliente.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao atualizar cliente.');
     }
   }
 
@@ -78,7 +81,7 @@ export class ClientesController {
       await ClientesService.deleteCliente(id, buId, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Cliente inativado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao inativar cliente.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao inativar cliente.');
     }
   }
 
@@ -93,7 +96,7 @@ export class ClientesController {
       const result = await ClientesService.listClienteProjetos(clienteId, buId, scope);
       sendSuccess(res, result, 'Projetos do cliente listados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar projetos do cliente.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar projetos do cliente.');
     }
   }
 
@@ -108,7 +111,7 @@ export class ClientesController {
       await ClientesService.addClienteProjeto(clienteId, projetoId, buId, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Vínculo cliente-projeto criado.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao vincular projeto.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao vincular projeto.');
     }
   }
 
@@ -123,7 +126,7 @@ export class ClientesController {
       await ClientesService.removeClienteProjeto(clienteId, projetoId, buId, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Vínculo cliente-projeto removido.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao remover vínculo de projeto.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao remover vínculo de projeto.');
     }
   }
 
@@ -139,7 +142,7 @@ export class ClientesController {
       const result = await ClientesService.listClienteContratos(clienteId, buId, scope, projetoId);
       sendSuccess(res, result, 'Contratos do cliente listados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar contratos do cliente.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar contratos do cliente.');
     }
   }
 
@@ -154,7 +157,7 @@ export class ClientesController {
       await ClientesService.addClienteContrato(clienteId, contratoId, buId, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Vínculo cliente-contrato criado.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao vincular contrato.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao vincular contrato.');
     }
   }
 
@@ -169,7 +172,7 @@ export class ClientesController {
       await ClientesService.removeClienteContrato(clienteId, contratoId, buId, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Vínculo cliente-contrato removido.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao remover vínculo de contrato.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao remover vínculo de contrato.');
     }
   }
 }

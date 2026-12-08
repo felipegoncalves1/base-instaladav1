@@ -82,28 +82,30 @@ export const KeyValueEditor: React.FC<KeyValueEditorProps> = ({
   return (
     <div className="space-y-2">
       {rows.length === 0 && emptyHint && (
-        <p className="text-[10px] text-muted-foreground italic">{emptyHint}</p>
+        <p className="text-xs text-muted-foreground italic">{emptyHint}</p>
       )}
-      {rows.map((row) => (
+      {rows.map((row, index) => (
         <div key={row.id} className="flex items-center gap-2">
           <input
             type="text" value={row.key} onChange={(e) => updateRow(row.id, 'key', e.target.value)}
             placeholder={keyPlaceholder}
+            aria-label={`Chave ${index + 1}`}
             className="flex-1 text-xs font-mono border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary"
           />
           <input
             type="text" value={row.value} onChange={(e) => updateRow(row.id, 'value', e.target.value)}
             placeholder={valuePlaceholder}
+            aria-label={`Valor ${index + 1}`}
             className="flex-1 text-xs font-mono border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary"
           />
-          <button type="button" onClick={() => removeRow(row.id)} title="Remover campo"
+          <button type="button" onClick={() => removeRow(row.id)} aria-label={`Remover campo ${index + 1}`}
             className="p-2 text-muted-foreground hover:text-danger hover:bg-red-50 rounded-lg transition flex-shrink-0">
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       ))}
       <button type="button" onClick={addRow}
-        className="flex items-center gap-1.5 text-[11px] font-semibold text-primary hover:text-primary/80">
+        className="flex items-center gap-1.5 text-xs font-semibold text-primary hover:text-primary/80">
         <Plus className="w-3.5 h-3.5" /> {addLabel}
       </button>
     </div>

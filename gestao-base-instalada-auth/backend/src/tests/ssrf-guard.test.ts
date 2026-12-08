@@ -1,5 +1,16 @@
 import { assertSafeTargetUrl } from '../utils/ssrfGuard';
 
+// Política de destino lida do ambiente a cada chamada: cada teste ajusta o que precisa.
+const POLICY_VARS = ['WEBHOOK_ALLOW_PRIVATE_TARGETS', 'WEBHOOK_ALLOWED_TARGET_NETWORKS'] as const;
+
+beforeEach(() => {
+  for (const key of POLICY_VARS) delete process.env[key];
+});
+
+afterAll(() => {
+  for (const key of POLICY_VARS) delete process.env[key];
+});
+
 describe('assertSafeTargetUrl', () => {
   describe('protocol validation', () => {
     it('rejects malformed URL', async () => {
@@ -10,8 +21,8 @@ describe('assertSafeTargetUrl', () => {
       await expect(assertSafeTargetUrl('ftp://example.com/x')).rejects.toThrow('http:// ou https://');
     });
 
-    it('accepts https://', async () => {
-      await expect(assertSafeTargetUrl('https://example.com/webhook')).resolves.toBeUndefined();
+    it('accepts https:// with a public literal IP', async () => {
+      await expect(assertSafeTargetUrl('https://93.184.216.34/webhook')).resolves.toBeUndefined();
     });
   });
 
@@ -36,18 +47,33 @@ describe('assertSafeTargetUrl', () => {
       await expect(assertSafeTargetUrl('http://[::ffff:169.254.169.254]/x')).rejects.toThrow('não permitido');
     });
 
-    it('allows loopback (127.0.0.1) — used by real local subscriptions today', async () => {
-      await expect(assertSafeTargetUrl('http://127.0.0.1:4000/webhook/test')).resolves.toBeUndefined();
+    it('blocks loopback (127.0.0.1) by default — etapa 9b, item 1 (antes liberado)', async () => {
+      await expect(assertSafeTargetUrl('http://127.0.0.1:4000/webhook/test')).rejects.toThrow('interno não permitido');
     });
 
-    it('allows private RFC1918 addresses (typical internal deployment)', async () => {
+    it('blocks private RFC1918 addresses by default', async () => {
+      await expect(assertSafeTargetUrl('http://10.10.10.166:3000/webhook')).rejects.toThrow('interno não permitido');
+      await expect(assertSafeTargetUrl('http://192.168.1.50/webhook')).rejects.toThrow('interno não permitido');
+    });
+
+    it('WEBHOOK_ALLOW_PRIVATE_TARGETS=true allows loopback and RFC1918 (dev/homologação)', async () => {
+      process.env.WEBHOOK_ALLOW_PRIVATE_TARGETS = 'true';
+      await expect(assertSafeTargetUrl('http://127.0.0.1:4000/webhook/test')).resolves.toBeUndefined();
       await expect(assertSafeTargetUrl('http://10.10.10.166:3000/webhook')).resolves.toBeUndefined();
       await expect(assertSafeTargetUrl('http://192.168.1.50/webhook')).resolves.toBeUndefined();
+    });
+
+    it('WEBHOOK_ALLOWED_TARGET_NETWORKS allows only the listed internal networks', async () => {
+      process.env.WEBHOOK_ALLOWED_TARGET_NETWORKS = '10.10.10.0/24';
+      await expect(assertSafeTargetUrl('http://10.10.10.166:3000/webhook')).resolves.toBeUndefined();
+      await expect(assertSafeTargetUrl('http://192.168.1.50/webhook')).rejects.toThrow('interno não permitido');
     });
   });
 
   describe('DNS-resolved hostnames', () => {
-    it('allows localhost — used by the active "Middleware Local" subscription today', async () => {
+    it('blocks localhost by default; allowed with WEBHOOK_ALLOW_PRIVATE_TARGETS=true (e.g. "Middleware Local")', async () => {
+      await expect(assertSafeTargetUrl('http://localhost:3002/api/v1/inbound/base-instalada/events')).rejects.toThrow('interno não permitido');
+      process.env.WEBHOOK_ALLOW_PRIVATE_TARGETS = 'true';
       await expect(assertSafeTargetUrl('http://localhost:3002/api/v1/inbound/base-instalada/events')).resolves.toBeUndefined();
     });
 

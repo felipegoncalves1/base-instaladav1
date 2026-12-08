@@ -1,8 +1,26 @@
 // ─── Máscaras de entrada — sem dependências externas ─────────────────────────
 
-// ── CNPJ: ##.###.###/####-## ─────────────────────────────────────────────────
+// ── CNPJ: ##.###.###/####-## — numérico ou alfanumérico (Receita, 2026) ─────
+// As 12 primeiras posições aceitam letras ou números; as 2 últimas (DV), só números.
+const CNPJ_RE = /^[A-Z0-9]{12}\d{2}$/;
+
+/** Sem pontuação e em maiúsculas ("12.abc.345/01de-35" → "12ABC34501DE35"). */
+export function normalizeCNPJ(value: string): string {
+  return String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** 12 letras ou números + 2 dígitos (o DV é conferido pela API). */
+export function isCNPJFormat(value: string): boolean {
+  return CNPJ_RE.test(normalizeCNPJ(value));
+}
+
 export function maskCNPJ(value: string): string {
-  const d = value.replace(/\D/g, '').slice(0, 14);
+  let d = '';
+  for (const ch of normalizeCNPJ(value)) {
+    if (d.length >= 14) break;
+    if (d.length >= 12 && !/\d/.test(ch)) continue; // DV: só números
+    d += ch;
+  }
   if (d.length <= 2) return d;
   if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
   if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
@@ -10,9 +28,9 @@ export function maskCNPJ(value: string): string {
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12, 14)}`;
 }
 
-// Dígitos puros do CNPJ (para envio ao backend se necessário)
+/** CNPJ sem máscara, para enviar à API (letras e números). */
 export function rawCNPJ(masked: string): string {
-  return masked.replace(/\D/g, '');
+  return normalizeCNPJ(masked);
 }
 
 // ── CPF: ###.###.###-## ──────────────────────────────────────────────────────

@@ -5,8 +5,12 @@ import { Dashboard } from '../pages/Dashboard';
 
 // ─── mocks ────────────────────────────────────────────────────────────────────
 
+/** Projeto ativo da sessão (AJ-BI-02, bloco B09): null = "Todos os Projetos". */
+const sessao = vi.hoisted(() => ({ activeProject: null as null | { id: number; codigo: string; nome: string; label: string } }));
+
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
+    activeProject: sessao.activeProject,
     activeBU: {
       business_unit_id: 1,
       business_unit_name: 'BU Teste',
@@ -178,5 +182,110 @@ describe('Dashboard - Refresh', () => {
     await waitFor(() => {
       expect(dashboardService.get).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe('Dashboard - Definições e rótulos (UX-039, D-15)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (dashboardService.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { success: true, data: MOCK_DATA },
+    });
+  });
+
+  it('"Ciclos ativos" mostra o valor da API e a definição por status', async () => {
+    renderDashboard();
+    expect(await screen.findByText('Ciclos ativos')).toBeInTheDocument();
+    expect(screen.getByText('8', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText(/Ciclos com status Ativo/)).toBeInTheDocument();
+  });
+
+  it('indicadores complementares têm definição acessível por teclado', async () => {
+    renderDashboard();
+    const info = await screen.findByRole('button', { name: 'Sobre o indicador Amortização total' });
+    expect(info).toHaveAccessibleDescription(/Soma do valor de amortização/);
+  });
+
+  it('explica a diferença entre situação e status junto aos filtros', async () => {
+    renderDashboard();
+    await screen.findByText('Total de ativos');
+    expect(screen.getByLabelText('Status do ciclo')).toHaveAccessibleDescription(/Situação indica se o ciclo está em aberto/);
+    expect(screen.getByLabelText('Data início (de)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Data início (até)')).toBeInTheDocument();
+  });
+
+  it('distribuições exibem rótulos em pt-BR, sem código cru', async () => {
+    (dashboardService.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { success: true, data: { ...MOCK_DATA, distribuicoes: { ...MOCK_DATA.distribuicoes, ciclosPorStatus: [{ status: 'EM_PROCESSO_DEVOLUCAO', total: 2 }] } } },
+    });
+    renderDashboard();
+    expect(await screen.findByText('Em processo de devolução')).toBeInTheDocument();
+    expect(screen.queryByText('EM_PROCESSO_DEVOLUCAO')).not.toBeInTheDocument();
+  });
+
+  it('contador das distribuições usa singular e plural (1 item / 2 itens)', async () => {
+    renderDashboard();
+    await screen.findByText('Total de ativos');
+    expect(screen.getAllByText('1 item').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('2 itens').length).toBeGreaterThan(0);
+    expect(screen.queryByText('1 itens')).not.toBeInTheDocument();
+  });
+
+  it('tem um único h1 com o título da página', async () => {
+    renderDashboard();
+    await screen.findByText('Total de ativos');
+    const h1 = screen.getAllByRole('heading', { level: 1 });
+    expect(h1).toHaveLength(1);
+    expect(h1[0]).toHaveTextContent('Dashboard da Base Instalada');
+  });
+});
+
+describe('Dashboard - Alertas vazios neutros (UX-040)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sem alertas mostra só a mensagem neutra, sem as listas', async () => {
+    (dashboardService.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { success: true, data: { ...MOCK_DATA, alertas: { ativosEmDevolucao: [], ciclosSemVinculoCompleto: [], ativosComInconsistencia: [] } } },
+    });
+    renderDashboard();
+    expect(await screen.findByText('✓ Nenhum alerta operacional no momento.')).toBeInTheDocument();
+    expect(screen.queryByText('Sem vínculo completo')).not.toBeInTheDocument();
+    expect(screen.queryByText('Inconsistências')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nenhum item.')).not.toBeInTheDocument();
+  });
+
+  it('com alertas, a lista vazia fica neutra e a contagem usa plural correto', async () => {
+    (dashboardService.get as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: { success: true, data: MOCK_DATA },
+    });
+    renderDashboard();
+    expect(await screen.findByText('Sem vínculo completo')).toBeInTheDocument();
+    expect(screen.getByText('Nenhum item.')).toBeInTheDocument();
+    expect(screen.getAllByText('1 ciclo').length).toBe(2);
+    // Lista sem itens: selo neutro (cor só quando há alerta, D-08)
+    expect(screen.getByText('0 ciclos').parentElement).toHaveClass('bg-neutral-bg');
+    expect(screen.getAllByText('1 ciclo')[0].parentElement).toHaveClass('bg-warning-bg');
+  });
+});
+
+describe('Dashboard - Projeto ativo (AJ-BI-02)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessao.activeProject = null;
+    (dashboardService.get as ReturnType<typeof vi.fn>).mockResolvedValue({ data: { success: true, data: MOCK_DATA } });
+  });
+
+  it('com Projeto ativo, o cabeçalho diz que os números são só dele (o servidor aplica o contexto)', async () => {
+    sessao.activeProject = { id: 30, codigo: 'PJ-001', nome: 'Rede SP', label: 'PJ-001 - Rede SP' };
+    renderDashboard();
+    expect(await screen.findByText('Visão consolidada da empresa BU Teste — só o Projeto ativo PJ-001 — Rede SP')).toBeInTheDocument();
+    expect(dashboardService.get).toHaveBeenCalledWith({});
+  });
+
+  it('com "Todos os Projetos", a visão é a da empresa (a abrangência)', async () => {
+    renderDashboard();
+    expect(await screen.findByText('Visão consolidada da empresa BU Teste')).toBeInTheDocument();
   });
 });

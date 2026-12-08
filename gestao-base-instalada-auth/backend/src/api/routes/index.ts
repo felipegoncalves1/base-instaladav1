@@ -22,6 +22,11 @@ import { FiliaisController } from '../controllers/FiliaisController';
 import { AttachmentsController, uploadMiddleware } from '../controllers/AttachmentsController';
 import { authenticateToken, authorizePermission } from '../middlewares/authMiddleware';
 import { requireActiveBusinessUnit, requireOperationalPermission } from '../middlewares/operationalAccessMiddleware';
+import { historyHandler } from '../controllers/HistoryController';
+import { ExportController } from '../controllers/ExportController';
+import { CicloLoteController } from '../controllers/CicloLoteController';
+import { ImportAtivosController, importUpload } from '../controllers/ImportAtivosController';
+import { HISTORY_RESOURCES, type HistoryResource } from '../../services/HistoryService';
 import { HomeController } from '../controllers/HomeController';
 import { FavoritesController } from '../controllers/FavoritesController';
 import { DossieController } from '../controllers/DossieController';
@@ -29,7 +34,7 @@ import { DanfeController } from '../controllers/DanfeController';
 import { TransicaoController } from '../controllers/TransicaoController';
 import { IntegracoesController } from '../controllers/IntegracoesController';
 import { WebhookController } from '../controllers/WebhookController';
-import db from '../../config/db';
+import { ProfileController } from '../controllers/ProfileController';
 
 const router = Router();
 
@@ -42,14 +47,7 @@ router.post('/auth/register', AuthController.register);
 router.post('/auth/forgot-password', AuthController.forgotPassword);
 router.post('/auth/reset-password', AuthController.resetPassword);
 router.post('/auth/check-ad', AuthController.checkAd);
-router.get('/auth/business-units', async (req, res) => {
-  try {
-    const list = await db('business_units').where({ deleted_at: null });
-    res.json({ success: true, data: list });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
+router.get('/auth/business-units', BuController.listPublic);
 
 // Link-based approvals — public token endpoints (cryptographic token = authorization)
 router.get('/approval/validate/:token', ApprovalController.validate);
@@ -58,6 +56,24 @@ router.post('/approval/reject/:token', ApprovalController.reject);
 
 // --- AUTHENTICATED ROUTES ---
 router.get('/auth/me', authenticateToken as any, AuthController.me as any);
+
+// Troca de senha da conta local: voluntária (logado) e obrigatória no primeiro acesso.
+// A segunda é pública (confere login + senha provisória, como o /auth/login) e devolve a sessão.
+router.put('/auth/me/password', authenticateToken as any, AuthController.changeOwnPassword as any);
+router.post('/auth/login/change-password', AuthController.completeRequiredPasswordChange);
+
+// Personalização da própria conta (preferências de interface e foto do perfil).
+// Valem para a conta, independentemente da BU ativa.
+router.put('/auth/me/preferences', authenticateToken as any, ProfileController.updatePreferences as any);
+router.get('/auth/me/photo', authenticateToken as any, ProfileController.getPhoto as any);
+router.put('/auth/me/photo', authenticateToken as any, ProfileController.uploadPhoto as any);
+router.delete('/auth/me/photo', authenticateToken as any, ProfileController.removePhoto as any);
+router.get('/auth/me/table-preferences', authenticateToken as any, ProfileController.getTablePreferences as any);
+router.put('/auth/me/table-preferences/:tableKey', authenticateToken as any, ProfileController.saveTablePreference as any);
+router.get('/auth/me/saved-filters', authenticateToken as any, ProfileController.listSavedFilters as any);
+router.post('/auth/me/saved-filters', authenticateToken as any, ProfileController.createSavedFilter as any);
+router.put('/auth/me/saved-filters/:id', authenticateToken as any, ProfileController.updateSavedFilter as any);
+router.delete('/auth/me/saved-filters/:id', authenticateToken as any, ProfileController.deleteSavedFilter as any);
 router.post('/auth/active-business-unit', authenticateToken as any, AuthController.selectActiveBusinessUnit as any);
 router.post('/v1/auth/active-business-unit', authenticateToken as any, AuthController.selectActiveBusinessUnit as any);
 
@@ -102,6 +118,27 @@ router.get('/audit-logs', authenticateToken as any, authorizePermission('auditor
 // ─── Cadastros Auxiliares de Ativos ─────────────────────────────────────────
 const auth = authenticateToken as any;
 const activeBu = requireActiveBusinessUnit as any;
+
+// ─── Exportação .xlsx (mesma consulta da listagem; antes das rotas /:id) ──────
+router.get('/v1/ativos/export', auth, activeBu, requireOperationalPermission('ativos', 'read') as any, ExportController.ativos as any);
+router.get('/v1/clientes/export', auth, activeBu, requireOperationalPermission('clientes', 'read') as any, ExportController.clientes as any);
+router.get('/v1/contratos/export', auth, activeBu, requireOperationalPermission('contratos', 'read') as any, ExportController.contratos as any);
+router.get('/v1/projetos/export', auth, activeBu, requireOperationalPermission('projetos', 'read') as any, ExportController.projetos as any);
+router.get('/v1/base-instalada/export', auth, activeBu, requireOperationalPermission('base_instalada', 'read') as any, ExportController.ciclos as any);
+
+// ─── Importação de ativos por planilha (prévia classificada + gravação das válidas) ─
+router.post('/v1/ativos/importar/previa', auth, activeBu, requireOperationalPermission('ativos', 'create') as any, importUpload as any, ImportAtivosController.previa as any);
+router.post('/v1/ativos/importar', auth, activeBu, requireOperationalPermission('ativos', 'create') as any, requireOperationalPermission('ativos', 'update') as any, importUpload as any, ImportAtivosController.importar as any);
+
+// ─── Encerramento em lote (prévia do impacto + execução; antes das rotas /:id) ─
+router.post('/v1/base-instalada/encerrar-lote/previa', auth, activeBu, requireOperationalPermission('base_instalada', 'update') as any, CicloLoteController.previa as any);
+router.post('/v1/base-instalada/encerrar-lote', auth, activeBu, requireOperationalPermission('base_instalada', 'update') as any, CicloLoteController.executar as any);
+
+// ─── Histórico de alterações por registro (mesma permissão de leitura do módulo) ─
+for (const [resource, cfg] of Object.entries(HISTORY_RESOURCES) as [HistoryResource, (typeof HISTORY_RESOURCES)[HistoryResource]][]) {
+  // "/alteracoes" (não "/historico"): /v1/base-instalada/:id/historico já é o histórico paginado do ciclo.
+  router.get(`/v1/${resource}/:id/alteracoes`, auth, activeBu, requireOperationalPermission(cfg.module, 'read') as any, historyHandler(resource) as any);
+}
 
 // Fabricantes
 router.get('/v1/cadastros/fabricantes', auth, activeBu, requireOperationalPermission('fabricantes', 'read') as any, CadastrosAuxController.listFabricantes as any);

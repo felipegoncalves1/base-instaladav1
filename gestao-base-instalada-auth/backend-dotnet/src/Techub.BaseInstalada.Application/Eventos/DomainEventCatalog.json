@@ -1,0 +1,4603 @@
+[
+  {
+    "eventType": "integracao.escopo_contratado_recebido",
+    "description": "Lote de escopo contratado recebido pela API antes do processamento.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "externalId": "EXT-001",
+      "businessUnitId": 1,
+      "projetoId": 10,
+      "itemCount": 5
+    }
+  },
+  {
+    "eventType": "integracao.escopo_contratado_processado",
+    "description": "Lote de escopo contratado processado sem erros.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "externalId": "EXT-001",
+      "processados": 5,
+      "erros": 0
+    }
+  },
+  {
+    "eventType": "integracao.escopo_contratado_processado_com_erros",
+    "description": "Lote de escopo contratado processado com falhas parciais.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "externalId": "EXT-001",
+      "processados": 3,
+      "erros": 2,
+      "errosDetalhe": [
+        {
+          "item": "SN-001",
+          "motivo": "Modelo não encontrado"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "integracao.escopo_contratado_item_criado",
+    "description": "Item de escopo contratado criado com sucesso.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "escopoItemId": 50,
+      "projetoId": 10,
+      "contratoId": 20,
+      "modeloId": 5,
+      "quantidade": 10
+    }
+  },
+  {
+    "eventType": "integracao.escopo_contratado_item_atualizado",
+    "description": "Item de escopo contratado atualizado por idempotência.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "escopoItemId": 50,
+      "projetoId": 10,
+      "quantidadeAnterior": 8,
+      "quantidadeNova": 10
+    }
+  },
+  {
+    "eventType": "integracao.escopo_contratado_item_rejeitado",
+    "description": "Item de escopo contratado rejeitado por erro de validação.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "itemIndex": 2,
+      "motivo": "Modelo não encontrado",
+      "dadosRecebidos": {
+        "modeloCodigo": "MOD-999"
+      }
+    }
+  },
+  {
+    "eventType": "integracao.escopo_contratado_ciclos_pendentes_criados",
+    "description": "Ciclos PENDENTE criados para um item de escopo contratado.",
+    "aggregateType": "integracao",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "importId": 1,
+      "escopoItemId": 50,
+      "projetoId": 10,
+      "contratoId": 20,
+      "ciclosCriados": 3,
+      "cicloIds": [
+        101,
+        102,
+        103
+      ]
+    }
+  },
+  {
+    "eventType": "ativo.criado",
+    "description": "Novo ativo cadastrado no sistema.",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "descricao": "Notebook Dell",
+      "numeroSerie": "SN-12345",
+      "fabricanteId": 2,
+      "modeloId": 8
+    }
+  },
+  {
+    "eventType": "ativo.alterado",
+    "description": "Dados do ativo editados (sem mudança de modelo, número de série ou baixa).",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "changes": [
+        {
+          "field": "descricao",
+          "oldValue": "Notebook Dell antigo",
+          "newValue": "Notebook Dell"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "ativo.criado_pendente_por_integracao",
+    "description": "Ativo planejado criado por integração de Escopo Contratado (número de série null, origem ESCOPO_CONTRATADO).",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "ativoId": 56,
+      "modeloId": 8,
+      "projetoId": 10,
+      "contratoId": 20,
+      "importId": 1
+    }
+  },
+  {
+    "eventType": "ativo.numero_serie_alterado",
+    "description": "Número de série físico do ativo foi alterado.",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "numeroSerieAnterior": "SN-OLD",
+      "numeroSerieNovo": "SN-NEW",
+      "changes": [
+        {
+          "field": "numero_serie",
+          "oldValue": "SN-OLD",
+          "newValue": "SN-NEW"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "ativo.numero_serie_logico_alterado",
+    "description": "Número de série lógico (secundário) do ativo foi alterado.",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "numeroSerieLogicoAnterior": "LSN-OLD",
+      "numeroSerieLogicoNovo": "LSN-NEW",
+      "changes": [
+        {
+          "field": "numero_serie_logico",
+          "oldValue": "LSN-OLD",
+          "newValue": "LSN-NEW"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "ativo.modelo_alterado",
+    "description": "Modelo do ativo alterado, rederivando fabricante, tipo e tecnologia.",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "modeloAnteriorId": 7,
+      "modeloNovoId": 8,
+      "fabricanteNovoId": 2,
+      "tipoAtivoNovoId": 3,
+      "tecnologiaNovaId": 1,
+      "changes": [
+        {
+          "field": "modelo_id",
+          "oldValue": 7,
+          "newValue": 8
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "ativo.codigo_terceiros_alterado",
+    "description": "Código de terceiros do ativo foi alterado.",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "codigoTerceirosAnterior": "EXT-001",
+      "codigoTerceirosNovo": "EXT-002",
+      "changes": [
+        {
+          "field": "codigo_terceiros",
+          "oldValue": "EXT-001",
+          "newValue": "EXT-002"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "ativo.baixado",
+    "description": "Ativo baixado/desativado permanentemente.",
+    "aggregateType": "ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "ativoId": 55,
+      "motivoBaixa": "Equipamento inoperante"
+    }
+  },
+  {
+    "eventType": "ciclo.criado",
+    "description": "Novo ciclo criado manualmente via UI ou API (inclusive o ciclo da troca técnica, com o substituído no estado). Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "INCLUSAO",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.criado_pendente_por_integracao",
+    "description": "Ciclo PENDENTE criado automaticamente por integração de Escopo Contratado. Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "operacao": "INCLUSAO",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "escopoItemId": 9,
+      "importId": 3,
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.alterado",
+    "description": "Dados do ciclo editados sem mudança de status (inclusive a troca da loja e a troca técnica). Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "ALTERACAO",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "camposAlterados": [
+        "observacao"
+      ],
+      "alteracoes": [
+        "observacao"
+      ],
+      "changes": [
+        {
+          "field": "observacao",
+          "oldValue": "Obs antiga",
+          "newValue": "Obs nova"
+        }
+      ],
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.status_alterado",
+    "description": "Status do ciclo da base instalada foi alterado (status anterior e novo, data efetiva). Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação. Na passagem a Devolvido, leva o XML da NF de devolução (nfDevolucaoXml).",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui",
+      "integration",
+      "job"
+    ],
+    "dataExample": {
+      "operacao": "MUDANCA_STATUS",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "statusAnterior": "EM_IMPLANTACAO",
+      "statusNovo": "ATIVO",
+      "changedBy": 2,
+      "changes": [
+        {
+          "field": "status",
+          "oldValue": "EM_IMPLANTACAO",
+          "newValue": "ATIVO"
+        }
+      ],
+      "dataEfetiva": "2026-07-20",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.encerrado",
+    "description": "Ciclo encerrado com status final (DEVOLVIDO, ENCERRADO ou CANCELADO via encerramento administrativo). Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "MUDANCA_STATUS",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "statusAnterior": "ATIVO",
+      "statusFinal": "DEVOLVIDO",
+      "motivo": "Fim do contrato",
+      "dataFim": "2026-12-01",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.cancelado",
+    "description": "Ciclo cancelado. Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "MUDANCA_STATUS",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "statusAnterior": "PENDENTE",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.dados_fiscais_alterados",
+    "description": "Campos fiscais do ciclo foram alterados (nf_saida, serie, filial, data, chave_acesso, observacao). Desde o bloco B10 (ABI-14): o data leva a operação, os identificadores no primeiro nível e o estado operacional do ciclo (estadoOperacional), gravado na transação da operação. Leva o XML da NF de envio (xmlNf) quando a NF é incluída, trocada ou corrigida.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "ALTERACAO",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "camposAlterados": [
+        "nf_saida"
+      ],
+      "alteracoes": [
+        "nf_saida"
+      ],
+      "novosDados": {
+        "nf_saida": "123"
+      },
+      "changes": [
+        {
+          "field": "nf_saida",
+          "oldValue": null,
+          "newValue": "123"
+        }
+      ],
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.troca_endereco_iniciada",
+    "description": "Troca de Endereço registrada (bloco B12, ABI-08): a origem passou de Ativo a Em movimentação e nasceu o ciclo de destino na loja nova (mesmo Ativo, Projeto e Contrato), com a origem, o motivo TROCA_ENDERECO e a Data de Saída. Um só evento, na transação da operação: o data é o da origem (operação, identificadores e estadoOperacional) com a Data de Saída e estadosOperacionais (origem e destino); nenhum ciclo.status_alterado das passagens.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "TROCA_ENDERECO_INICIADA",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "EM_MOVIMENTACAO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "cicloOrigemId": 123,
+      "cicloDestinoId": 124,
+      "dataSaida": "2026-11-10",
+      "lojaOrigemId": 10,
+      "lojaDestinoId": 11,
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "EM_MOVIMENTACAO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "origem": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "EM_MOVIMENTACAO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "destino": {
+          "identificacao": {
+            "id": 124,
+            "cicloCodigo": "BI-2026-000124",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "PENDENTE",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": null,
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": 123,
+            "motivoMovimentacao": "TROCA_ENDERECO",
+            "dataSaidaLocalidadeOrigem": "2026-11-10"
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 11,
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Norte",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.troca_endereco_concluida",
+    "description": "Troca de Endereço concluída (bloco B12, ABI-08): com o destino Ativo, a origem Em movimentação passou a Encerrado com o motivo \"Troca de Endereço\". Um só evento, com o estado operacional dos dois ciclos; sem ciclo.encerrado/ciclo.status_alterado.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "TROCA_ENDERECO_CONCLUIDA",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ENCERRADO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "cicloOrigemId": 123,
+      "cicloDestinoId": 124,
+      "motivo": "Troca de Endereço",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ENCERRADO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": "2026-11-20",
+          "motivoEncerramento": "Troca de Endereço",
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "origem": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ENCERRADO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": "2026-11-20",
+            "motivoEncerramento": "Troca de Endereço",
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "destino": {
+          "identificacao": {
+            "id": 124,
+            "cicloCodigo": "BI-2026-000124",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ATIVO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-11-18",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": 123,
+            "motivoMovimentacao": "TROCA_ENDERECO",
+            "dataSaidaLocalidadeOrigem": "2026-11-10"
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 11,
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Norte",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.troca_endereco_desistida",
+    "description": "Desistência da Troca de Endereço (bloco B12, ABI-08), antes da efetivação: o destino passou a Cancelado (\"Movimentação desistida\") e a origem voltou de Em movimentação a Ativo, na mesma transação, com a justificativa. Um só evento, com o estado dos dois ciclos.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "TROCA_ENDERECO_DESISTIDA",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ATIVO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "cicloOrigemId": 123,
+      "cicloDestinoId": 124,
+      "motivo": "Movimentação desistida",
+      "justificativa": "Cliente desistiu da mudança.",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ATIVO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "origem": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ATIVO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "destino": {
+          "identificacao": {
+            "id": 124,
+            "cicloCodigo": "BI-2026-000124",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "CANCELADO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": null,
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": "2026-11-12",
+            "motivoCancelamento": "Movimentação desistida"
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": 123,
+            "motivoMovimentacao": "TROCA_ENDERECO",
+            "dataSaidaLocalidadeOrigem": "2026-11-10"
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 11,
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Norte",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.troca_endereco_convertida_devolucao",
+    "description": "Troca de Endereço convertida em devolução (bloco B12, ABI-08, Q-050 b): a origem Em movimentação passou a Em processo de devolução, com o motivo da devolução. O destino não muda. Um só evento, com o estado dos dois ciclos.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "TROCA_ENDERECO_CONVERTIDA_DEVOLUCAO",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "EM_PROCESSO_DEVOLUCAO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "cicloOrigemId": 123,
+      "cicloDestinoId": 124,
+      "motivo": "Equipamento voltou para a base",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "EM_PROCESSO_DEVOLUCAO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-07-20",
+          "dataSolicitacaoDevolucao": "2026-11-15",
+          "motivoDevolucao": "Equipamento voltou para a base",
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "origem": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "EM_PROCESSO_DEVOLUCAO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": "2026-11-15",
+            "motivoDevolucao": "Equipamento voltou para a base",
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "destino": {
+          "identificacao": {
+            "id": 124,
+            "cicloCodigo": "BI-2026-000124",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "PENDENTE",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": null,
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": 123,
+            "motivoMovimentacao": "TROCA_ENDERECO",
+            "dataSaidaLocalidadeOrigem": "2026-11-10"
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 11,
+              "codigoTerceiros": "000244/05",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Norte",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.mudanca_vinculo_registrada",
+    "description": "Mudança de Contrato ou de Projeto (bloco B12, ABI-09): o ciclo Ativo passou a Encerrado (\"Mudança de Contrato\" ou \"Mudança de Projeto\", na data efetiva) e nasceu o ciclo Ativo no vínculo novo, com a Data de Implantação = data efetiva, a origem e o motivo (MUDANCA_CONTRATO/MUDANCA_PROJETO). Um só evento, com o estado dos dois ciclos (encerrado e novo); sem ciclo.encerrado/ciclo.status_alterado.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "MUDANCA_VINCULO",
+      "cicloId": 123,
+      "cicloCodigo": "BI-2026-000123",
+      "status": "ENCERRADO",
+      "ativoId": 55,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "motivoMovimentacao": "MUDANCA_CONTRATO",
+      "cicloEncerradoId": 123,
+      "cicloNovoId": 125,
+      "dataEfetiva": "2026-11-01",
+      "projetoAnteriorId": 20,
+      "projetoNovoId": 20,
+      "contratoAnteriorId": 30,
+      "contratoNovoId": 31,
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 123,
+          "cicloCodigo": "BI-2026-000123",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 55,
+          "numeroSerie": "SN-001",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "ENCERRADO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": "2026-03-01",
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": "2026-11-01",
+          "motivoEncerramento": "Mudança de Contrato",
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": false,
+          "cicloSubstituidoId": null,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "encerrado": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ENCERRADO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-03-01",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": "2026-11-01",
+            "motivoEncerramento": "Mudança de Contrato",
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "novo": {
+          "identificacao": {
+            "id": 125,
+            "cicloCodigo": "BI-2026-000125",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 31,
+            "numeroContrato": "CT-02",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ATIVO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-11-01",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": 123,
+            "motivoMovimentacao": "MUDANCA_CONTRATO",
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 31,
+              "numero": "CT-02",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.troca_tecnica_registrada",
+    "description": "Troca técnica registrada numa só operação (bloco B12, ABI-17): nasceu o ciclo do equipamento novo (outro Ativo), com a loja, o Projeto e o Contrato do substituído e a referência a ele (cicloSubstituidoId), e o substituído passou de Ativo a Em processo de devolução, com o motivo \"Troca técnica\" e a Data da Solicitação de Devolução = data da troca. Um só evento (aggregate = o ciclo novo), com o estado dos dois ciclos; sem ciclo.criado nem ciclo.status_alterado do substituído.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "TROCA_TECNICA",
+      "cicloId": 126,
+      "cicloCodigo": "BI-2026-000126",
+      "status": "EM_IMPLANTACAO",
+      "ativoId": 56,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "cicloNovoId": 126,
+      "cicloSubstituidoId": 123,
+      "dataTroca": "2026-12-10",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 126,
+          "cicloCodigo": "BI-2026-000126",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 56,
+          "numeroSerie": "SN-002",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "EM_IMPLANTACAO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": null,
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": null,
+          "motivoCancelamento": null
+        },
+        "relacionamentos": {
+          "trocaTecnica": true,
+          "cicloSubstituidoId": 123,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "novo": {
+          "identificacao": {
+            "id": 126,
+            "cicloCodigo": "BI-2026-000126",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 56,
+            "numeroSerie": "SN-002",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "EM_IMPLANTACAO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": null,
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": true,
+            "cicloSubstituidoId": 123,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "substituido": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "EM_PROCESSO_DEVOLUCAO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": "2026-12-10",
+            "motivoDevolucao": "Troca técnica",
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": 126,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "ciclo.troca_tecnica_desistida",
+    "description": "Desistência da troca técnica (bloco B12, ABI-17, D-005 Q-021 b): o cancelamento do ciclo novo antes de Ativo devolveu o substituído de Em processo de devolução a Ativo, na mesma transação (o substituído sem NF de devolução, não Devolvido e com o Ativo não Baixado). Um só evento, com o estado dos dois ciclos; sem ciclo.cancelado/ciclo.status_alterado.",
+    "aggregateType": "ciclo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "TROCA_TECNICA_DESISTIDA",
+      "cicloId": 126,
+      "cicloCodigo": "BI-2026-000126",
+      "status": "CANCELADO",
+      "ativoId": 56,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "businessUnitId": 1,
+      "businessUnitCodigo": "BU1",
+      "cicloNovoId": 126,
+      "cicloSubstituidoId": 123,
+      "motivo": "Equipamento novo com defeito",
+      "estadoOperacional": {
+        "identificacao": {
+          "id": 126,
+          "cicloCodigo": "BI-2026-000126",
+          "idCicloOe": null,
+          "codigoUnidadeNegocio": "BU1"
+        },
+        "ativo": {
+          "id": 56,
+          "numeroSerie": "SN-002",
+          "partNumber": "PN-001",
+          "status": "ATIVO"
+        },
+        "vinculos": {
+          "codigoProjeto": "PRJ01",
+          "contratoId": 30,
+          "numeroContrato": "CT-01",
+          "numeroAditivo": null,
+          "loja": {
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false
+          }
+        },
+        "status": {
+          "status": "CANCELADO",
+          "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+        },
+        "datasDocumentos": {
+          "dataInicio": "2026-07-01",
+          "dataEnvio": "2026-07-05",
+          "nfEnvio": {
+            "numero": "123",
+            "serie": "1",
+            "chaveAcesso": null
+          },
+          "dataImplantacao": null,
+          "dataSolicitacaoDevolucao": null,
+          "motivoDevolucao": null,
+          "dataDevolucao": null,
+          "nfDevolucao": {
+            "numero": null,
+            "serie": null,
+            "dataEmissao": null,
+            "chaveAcesso": null
+          },
+          "dataEncerramento": null,
+          "motivoEncerramento": null,
+          "dataCancelamento": "2026-12-12",
+          "motivoCancelamento": "Equipamento novo com defeito"
+        },
+        "relacionamentos": {
+          "trocaTecnica": true,
+          "cicloSubstituidoId": 123,
+          "cicloSubstitutoId": null,
+          "cicloOrigemId": null,
+          "motivoMovimentacao": null,
+          "dataSaidaLocalidadeOrigem": null
+        },
+        "controle": {
+          "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+          "versao": 5
+        },
+        "cadastros": {
+          "projeto": {
+            "id": 20,
+            "codigo": "PRJ01",
+            "nome": "Projeto 1",
+            "dataInicio": "2026-01-01",
+            "dataFim": null
+          },
+          "contrato": {
+            "id": 30,
+            "numero": "CT-01",
+            "tipo": "CONTRATO"
+          },
+          "aditivo": null,
+          "loja": {
+            "id": 10,
+            "codigoTerceiros": "000244/04",
+            "codigoTerceirosPendente": false,
+            "razaoSocial": "Rede X Ltda",
+            "nomeFantasia": "Loja Centro",
+            "cnpj": "11222333000181",
+            "endereco": {
+              "logradouro": "Rua A",
+              "numero": "10",
+              "complemento": null,
+              "bairro": "Centro",
+              "cidade": "São Paulo",
+              "uf": "SP",
+              "cep": "01001-000"
+            }
+          },
+          "modelo": {
+            "id": 7,
+            "partNumber": "PN-001",
+            "codigoProduto": "PRD-10",
+            "nome": "Modelo M1",
+            "fabricante": "Fabricante F",
+            "tecnologia": "Tecnologia T"
+          },
+          "ativo": {
+            "descricao": "Ativo do Modelo M1"
+          }
+        }
+      },
+      "estadosOperacionais": {
+        "novo": {
+          "identificacao": {
+            "id": 126,
+            "cicloCodigo": "BI-2026-000126",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 56,
+            "numeroSerie": "SN-002",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "CANCELADO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": null,
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": "2026-12-12",
+            "motivoCancelamento": "Equipamento novo com defeito"
+          },
+          "relacionamentos": {
+            "trocaTecnica": true,
+            "cicloSubstituidoId": 123,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        },
+        "substituido": {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ATIVO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "base_instalada.estado_ciclos",
+    "description": "Estado diário dos ciclos enviado ao Novo OE (conciliação diária, ABI-15): um evento por lote de até 500 ciclos, com o identificador da execução, o número do lote e o total de lotes (a chave de idempotência é a execução + o lote; o reenvio de um lote com falha usa o mesmo evento) e o estado operacional de cada ciclo, na estrutura da ABI-14.",
+    "aggregateType": "base_instalada",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "job",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "ESTADO_CICLOS",
+      "execucaoId": 15,
+      "tipoExecucao": "DIARIA",
+      "lote": 1,
+      "totalLotes": 3,
+      "chaveIdempotencia": "15-1",
+      "referenciaEm": "2026-12-01T05:00:00.000Z",
+      "dataReferencia": "2026-12-01",
+      "codigoTenant": "BU1",
+      "quantidadeCiclos": 1,
+      "ciclos": [
+        {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ATIVO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "base_instalada.carga_inicial",
+    "description": "Carga inicial dos ciclos para o Novo OE (ABI-15): os mesmos lotes e a mesma idempotência do estado diário, com a data \"Ciclos encerrados desde\"; não gera Solicitação de Conciliação nem muda a origem das alterações no OE (RN-BI-I12).",
+    "aggregateType": "base_instalada",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "job",
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "CARGA_INICIAL",
+      "execucaoId": 15,
+      "tipoExecucao": "CARGA_INICIAL",
+      "lote": 1,
+      "totalLotes": 3,
+      "chaveIdempotencia": "15-1",
+      "referenciaEm": "2026-12-01T05:00:00.000Z",
+      "dataReferencia": "2026-12-01",
+      "codigoTenant": "BU1",
+      "quantidadeCiclos": 1,
+      "encerradosDesde": "2026-01-01",
+      "ciclos": [
+        {
+          "identificacao": {
+            "id": 123,
+            "cicloCodigo": "BI-2026-000123",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "BU1"
+          },
+          "ativo": {
+            "id": 55,
+            "numeroSerie": "SN-001",
+            "partNumber": "PN-001",
+            "status": "ATIVO"
+          },
+          "vinculos": {
+            "codigoProjeto": "PRJ01",
+            "contratoId": 30,
+            "numeroContrato": "CT-01",
+            "numeroAditivo": null,
+            "loja": {
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false
+            }
+          },
+          "status": {
+            "status": "ATIVO",
+            "ultimaMudancaStatusEm": "2026-07-20T13:00:00.000Z"
+          },
+          "datasDocumentos": {
+            "dataInicio": "2026-07-01",
+            "dataEnvio": "2026-07-05",
+            "nfEnvio": {
+              "numero": "123",
+              "serie": "1",
+              "chaveAcesso": null
+            },
+            "dataImplantacao": "2026-07-20",
+            "dataSolicitacaoDevolucao": null,
+            "motivoDevolucao": null,
+            "dataDevolucao": null,
+            "nfDevolucao": {
+              "numero": null,
+              "serie": null,
+              "dataEmissao": null,
+              "chaveAcesso": null
+            },
+            "dataEncerramento": null,
+            "motivoEncerramento": null,
+            "dataCancelamento": null,
+            "motivoCancelamento": null
+          },
+          "relacionamentos": {
+            "trocaTecnica": false,
+            "cicloSubstituidoId": null,
+            "cicloSubstitutoId": null,
+            "cicloOrigemId": null,
+            "motivoMovimentacao": null,
+            "dataSaidaLocalidadeOrigem": null
+          },
+          "controle": {
+            "ultimaAlteracaoEm": "2026-07-20T13:00:00.000Z",
+            "versao": 5
+          },
+          "cadastros": {
+            "projeto": {
+              "id": 20,
+              "codigo": "PRJ01",
+              "nome": "Projeto 1",
+              "dataInicio": "2026-01-01",
+              "dataFim": null
+            },
+            "contrato": {
+              "id": 30,
+              "numero": "CT-01",
+              "tipo": "CONTRATO"
+            },
+            "aditivo": null,
+            "loja": {
+              "id": 10,
+              "codigoTerceiros": "000244/04",
+              "codigoTerceirosPendente": false,
+              "razaoSocial": "Rede X Ltda",
+              "nomeFantasia": "Loja Centro",
+              "cnpj": "11222333000181",
+              "endereco": {
+                "logradouro": "Rua A",
+                "numero": "10",
+                "complemento": null,
+                "bairro": "Centro",
+                "cidade": "São Paulo",
+                "uf": "SP",
+                "cep": "01001-000"
+              }
+            },
+            "modelo": {
+              "id": 7,
+              "partNumber": "PN-001",
+              "codigoProduto": "PRD-10",
+              "nome": "Modelo M1",
+              "fabricante": "Fabricante F",
+              "tecnologia": "Tecnologia T"
+            },
+            "ativo": {
+              "descricao": "Ativo do Modelo M1"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "modelo_ativo.criado",
+    "description": "Novo modelo de ativo cadastrado.",
+    "aggregateType": "modelo_ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "modeloId": 8,
+      "nome": "Notebook Latitude 5520",
+      "fabricanteId": 2,
+      "tipoAtivoId": 3,
+      "tecnologiaId": 1
+    }
+  },
+  {
+    "eventType": "modelo_ativo.alterado",
+    "description": "Modelo de ativo editado (sem mudança de part_number ou codigo_terceiros).",
+    "aggregateType": "modelo_ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "modeloId": 8,
+      "alteracoes": {
+        "nome": "Latitude 5530",
+        "descricao": "Atualizado"
+      },
+      "changes": [
+        {
+          "field": "nome",
+          "oldValue": "Latitude 5520",
+          "newValue": "Latitude 5530"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "modelo_ativo.part_number_alterado",
+    "description": "Part number do modelo de ativo foi alterado.",
+    "aggregateType": "modelo_ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "modeloId": 8,
+      "partNumberAnterior": "PN-OLD",
+      "partNumberNovo": "PN-NEW",
+      "changes": [
+        {
+          "field": "part_number",
+          "oldValue": "PN-OLD",
+          "newValue": "PN-NEW"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "modelo_ativo.codigo_terceiros_alterado",
+    "description": "Código de terceiros do modelo de ativo foi alterado.",
+    "aggregateType": "modelo_ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "modeloId": 8,
+      "codigoTerceirosAnterior": "EXT-OLD",
+      "codigoTerceirosNovo": "EXT-NEW",
+      "changes": [
+        {
+          "field": "codigo_terceiros",
+          "oldValue": "EXT-OLD",
+          "newValue": "EXT-NEW"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "fabricante.criado",
+    "description": "Novo fabricante cadastrado.",
+    "aggregateType": "fabricante",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "fabricanteId": 2,
+      "nome": "Dell"
+    }
+  },
+  {
+    "eventType": "fabricante.codigo_terceiros_alterado",
+    "description": "Código de terceiros do fabricante foi alterado.",
+    "aggregateType": "fabricante",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "fabricanteId": 2,
+      "codigoTerceirosAnterior": null,
+      "codigoTerceirosNovo": "DELL-ERP",
+      "changes": [
+        {
+          "field": "codigo_terceiros",
+          "oldValue": null,
+          "newValue": "DELL-ERP"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "tecnologia.criada",
+    "description": "Nova tecnologia cadastrada.",
+    "aggregateType": "tecnologia",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "tecnologiaId": 1,
+      "nome": "Notebook"
+    }
+  },
+  {
+    "eventType": "tecnologia.codigo_terceiros_alterado",
+    "description": "Código de terceiros da tecnologia foi alterado.",
+    "aggregateType": "tecnologia",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "tecnologiaId": 1,
+      "codigoTerceirosAnterior": null,
+      "codigoTerceirosNovo": "NB",
+      "changes": [
+        {
+          "field": "codigo_terceiros",
+          "oldValue": null,
+          "newValue": "NB"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "tipo_ativo.criado",
+    "description": "Novo tipo de ativo cadastrado.",
+    "aggregateType": "tipo_ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "tipoAtivoId": 3,
+      "nome": "Computador"
+    }
+  },
+  {
+    "eventType": "tipo_ativo.codigo_terceiros_alterado",
+    "description": "Código de terceiros do tipo de ativo foi alterado.",
+    "aggregateType": "tipo_ativo",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "tipoAtivoId": 3,
+      "codigoTerceirosAnterior": null,
+      "codigoTerceirosNovo": "COMP",
+      "changes": [
+        {
+          "field": "codigo_terceiros",
+          "oldValue": null,
+          "newValue": "COMP"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "cliente.criado",
+    "description": "Novo cliente cadastrado.",
+    "aggregateType": "cliente",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "clienteId": 10,
+      "razaoSocial": "Cliente S.A.",
+      "cnpj": "00000000000100"
+    }
+  },
+  {
+    "eventType": "cliente.alterado",
+    "description": "Dados do cliente editados.",
+    "aggregateType": "cliente",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "clienteId": 10,
+      "camposAlterados": [
+        "razao_social"
+      ],
+      "changes": [
+        {
+          "field": "razao_social",
+          "oldValue": "Cliente Antigo Ltda",
+          "newValue": "Cliente S.A."
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "vinculo_cliente.criado",
+    "description": "Vínculo de Cliente (loja com Projeto e, opcionalmente, Contrato, com vigência) criado. Só no catálogo da Base Instalada: não é enviado ao OE.",
+    "aggregateType": "vinculo_cliente",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "vinculoClienteId": 1,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": null,
+      "vigenciaInicial": "2027-01-01",
+      "vigenciaFinal": null,
+      "status": "ATIVO",
+      "encerradoAntesDoInicio": false,
+      "justificativa": null,
+      "businessUnitId": 1
+    }
+  },
+  {
+    "eventType": "vinculo_cliente.alterado",
+    "description": "Contrato ou vigência do Vínculo de Cliente alterados. Só no catálogo da Base Instalada: não é enviado ao OE.",
+    "aggregateType": "vinculo_cliente",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "vinculoClienteId": 1,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": 30,
+      "vigenciaInicial": "2027-01-01",
+      "vigenciaFinal": null,
+      "status": "ATIVO",
+      "encerradoAntesDoInicio": false,
+      "justificativa": null,
+      "businessUnitId": 1,
+      "camposAlterados": [
+        "contrato_id"
+      ],
+      "changes": [
+        {
+          "field": "contrato_id",
+          "oldValue": null,
+          "newValue": 30
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "vinculo_cliente.encerrado",
+    "description": "Vínculo de Cliente encerrado (ação Encerrar, inativação do cliente ou encerramento/cancelamento do Projeto). Só no catálogo da Base Instalada: não é enviado ao OE.",
+    "aggregateType": "vinculo_cliente",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "vinculoClienteId": 1,
+      "clienteId": 10,
+      "projetoId": 20,
+      "contratoId": null,
+      "vigenciaInicial": "2027-01-01",
+      "vigenciaFinal": "2027-06-30",
+      "status": "ENCERRADO",
+      "encerradoAntesDoInicio": false,
+      "justificativa": "Fim do atendimento",
+      "businessUnitId": 1,
+      "motivo": "encerramento_vinculo"
+    }
+  },
+  {
+    "eventType": "projeto.criado",
+    "description": "Novo projeto cadastrado.",
+    "aggregateType": "projeto",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "projetoId": 20,
+      "codigoProjeto": "PRJ-001",
+      "nomeProjeto": "Projeto Alpha"
+    }
+  },
+  {
+    "eventType": "projeto.alterado",
+    "description": "Dados do projeto editados.",
+    "aggregateType": "projeto",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "projetoId": 20,
+      "camposAlterados": [
+        "nome_projeto"
+      ],
+      "changes": [
+        {
+          "field": "nome_projeto",
+          "oldValue": "Projeto Antigo",
+          "newValue": "Projeto Alpha"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "contrato.criado",
+    "description": "Novo contrato cadastrado.",
+    "aggregateType": "contrato",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "contratoId": 30,
+      "codigoContrato": "CTR-001",
+      "projetoId": 20
+    }
+  },
+  {
+    "eventType": "contrato.alterado",
+    "description": "Dados do contrato editados.",
+    "aggregateType": "contrato",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "contratoId": 30,
+      "camposAlterados": [
+        "descricao"
+      ],
+      "changes": [
+        {
+          "field": "descricao",
+          "oldValue": "Descrição antiga",
+          "newValue": "Descrição nova"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "filial.criada",
+    "description": "Nova filial criada.",
+    "aggregateType": "filial",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "filialId": 3,
+      "codigoFilial": "FIL-001",
+      "cnpj": "00000000000200"
+    }
+  },
+  {
+    "eventType": "filial.alterada",
+    "description": "Dados da filial editados.",
+    "aggregateType": "filial",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "api",
+      "ui"
+    ],
+    "dataExample": {
+      "filialId": 3,
+      "camposAlterados": [
+        "nome"
+      ],
+      "changes": [
+        {
+          "field": "nome",
+          "oldValue": "Filial Antiga",
+          "newValue": "Filial Barueri"
+        }
+      ]
+    }
+  },
+  {
+    "eventType": "usuario.aprovado",
+    "description": "Usuário aprovado administrativamente.",
+    "aggregateType": "usuario",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "job",
+      "api"
+    ],
+    "dataExample": {
+      "userId": 100,
+      "email": "user@empresa.com",
+      "authType": "local",
+      "roleId": 2,
+      "buId": 1
+    }
+  },
+  {
+    "eventType": "usuario.rejeitado",
+    "description": "Usuário rejeitado administrativamente.",
+    "aggregateType": "usuario",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": false,
+    "origins": [
+      "job",
+      "api"
+    ],
+    "dataExample": {
+      "userId": 100,
+      "email": "user@empresa.com",
+      "motivo": "Não autorizado pelo gestor"
+    }
+  },
+  {
+    "eventType": "conciliacao.reanalise",
+    "description": "Aviso de reanálise ao OE: a Solicitação de Conciliação depende de outra recusada e foi gravada (ou passou) Em reanálise (ABI-01/ABI-04).",
+    "aggregateType": "solicitacao_oe",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "integration"
+    ],
+    "dataExample": {
+      "operacao": "REANALISE",
+      "numeroSolicitacao": "302",
+      "versao": 1,
+      "tipoOperacao": "MUDANCA_STATUS",
+      "codigoTenant": "T1",
+      "situacao": "EM_REANALISE",
+      "motivo": "Ciclo de origem não corresponde ao Ativo informado.",
+      "solicitacaoRecusada": {
+        "numeroSolicitacao": "300",
+        "versaoDecidida": 1,
+        "tipoOperacao": "INCLUSAO_CICLO"
+      }
+    }
+  },
+  {
+    "eventType": "conciliacao.confirmada",
+    "description": "Resposta ao OE: a Solicitação de Conciliação foi confirmada na Base Instalada, com o estado operacional dos ciclos envolvidos (inclusive os criados) e, na Inclusão de ciclo, os identificadores criados ligados ao ID do Ciclo no OE (ABI-04).",
+    "aggregateType": "solicitacao_oe",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "CONFIRMACAO",
+      "numeroSolicitacao": "100",
+      "versao": 1,
+      "tipoOperacao": "INCLUSAO_CICLO",
+      "codigoTenant": "T1",
+      "decisao": "CONFIRMADA",
+      "motivo": null,
+      "decididaPor": {
+        "id": 7,
+        "nome": "Analista da Base Instalada",
+        "login": "analista"
+      },
+      "decididaEm": "2026-12-02T13:00:00.000Z",
+      "identificadores": {
+        "idCicloOe": "OE-555",
+        "cicloId": 812,
+        "cicloCodigo": "BI-2026-000812",
+        "ativoId": 77,
+        "ativoCriado": true
+      },
+      "cadastrosCriados": {
+        "projetoId": 31,
+        "contratoId": null,
+        "clienteId": 905,
+        "vinculoClienteId": 410,
+        "modeloId": null,
+        "ativoId": 77
+      },
+      "estadosOperacionais": {
+        "ciclo": {
+          "identificacao": {
+            "id": 812,
+            "cicloCodigo": "BI-2026-000812",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "T1"
+          },
+          "status": {
+            "status": "ATIVO"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "conciliacao.recusada",
+    "description": "Resposta ao OE: a Solicitação de Conciliação foi recusada na Base Instalada, com o motivo e o estado que deve prevalecer — o estado operacional atual dos ciclos envolvidos (RN-BI-I06, ABI-04).",
+    "aggregateType": "solicitacao_oe",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "RECUSA",
+      "numeroSolicitacao": "101",
+      "versao": 2,
+      "tipoOperacao": "CANCELAMENTO",
+      "codigoTenant": "T1",
+      "decisao": "RECUSADA",
+      "motivo": "Equipamento instalado e em operação na loja.",
+      "decididaPor": {
+        "id": 7,
+        "nome": "Analista da Base Instalada",
+        "login": "analista"
+      },
+      "decididaEm": "2026-12-02T13:05:00.000Z",
+      "semCicloNaBaseInstalada": false,
+      "estadosOperacionais": {
+        "ciclo": {
+          "identificacao": {
+            "id": 812,
+            "cicloCodigo": "BI-2026-000812",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "T1"
+          },
+          "status": {
+            "status": "ATIVO"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "conciliacao.regularizada",
+    "description": "Pedido de nova conciliação ao middleware: o conflito de versão Pendente de regularização foi regularizado na Base Instalada, com a justificativa e o estado operacional atual dos ciclos envolvidos (ABI-04).",
+    "aggregateType": "solicitacao_oe",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "REGULARIZACAO",
+      "numeroSolicitacao": "100",
+      "versaoDecidida": 1,
+      "versaoVigente": 2,
+      "codigoTenant": "T1",
+      "decisao": "CONFIRMADA",
+      "justificativa": "Data de Implantação corrigida na Base Instalada conforme a versão 2.",
+      "regularizadaPor": {
+        "id": 7,
+        "nome": "Analista da Base Instalada",
+        "login": "analista"
+      },
+      "regularizadaEm": "2026-12-02T14:00:00.000Z",
+      "estadosOperacionais": {
+        "ciclo": {
+          "identificacao": {
+            "id": 812,
+            "cicloCodigo": "BI-2026-000812",
+            "idCicloOe": null,
+            "codigoUnidadeNegocio": "T1"
+          },
+          "status": {
+            "status": "ATIVO"
+          }
+        }
+      }
+    }
+  },
+  {
+    "eventType": "conciliacao.correcao_solicitada",
+    "description": "Pedido de correção ao OE: a Solicitação de Conciliação Em reanálise ficou Aguardando correção no OE, com a inconsistência, o que corrigir e os campos afetados (ABI-05).",
+    "aggregateType": "solicitacao_oe",
+    "schemaVersion": "1.0",
+    "requiresBusinessUnit": true,
+    "origins": [
+      "ui"
+    ],
+    "dataExample": {
+      "operacao": "PEDIDO_CORRECAO",
+      "numeroSolicitacao": "301",
+      "versao": 1,
+      "tipoOperacao": "MUDANCA_STATUS",
+      "codigoTenant": "T1",
+      "situacao": "AGUARDANDO_CORRECAO_OE",
+      "inconsistencia": "O ciclo de origem dependia da inclusão recusada nº 300.",
+      "oQueCorrigir": "Informar o ciclo da Base Instalada que já existe para o Ativo.",
+      "camposAfetados": [
+        "statusNovo",
+        "dataEfetiva"
+      ],
+      "solicitadaPor": {
+        "id": 7,
+        "nome": "Analista da Base Instalada",
+        "login": "analista"
+      },
+      "solicitadaEm": "2026-12-02T15:00:00.000Z"
+    }
+  }
+]

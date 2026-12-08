@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Star } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useFavorites } from '../hooks/useFavorites';
+import { FAVORITE_ERROR_MESSAGE, useFavorites } from '../hooks/useFavorites';
+import { Toast, type ToastType } from './ui/Toast';
+import { cn } from '../lib/utils';
 
 // ─── Props ────────────────────────────────────────────────────────────────────
 
@@ -16,6 +18,10 @@ export interface FavoritePageButtonProps {
 
 // ─── FavoritePageButton ───────────────────────────────────────────────────────
 
+/**
+ * Favoritar a tela atual. O resultado é anunciado pelo Toaster global; se a
+ * gravação falhar, mostra erro e o botão não muda de estado (UX-026).
+ */
 export const FavoritePageButton: React.FC<FavoritePageButtonProps> = ({
   moduleName,
   favoriteKey,
@@ -26,7 +32,7 @@ export const FavoritePageButton: React.FC<FavoritePageButtonProps> = ({
 }) => {
   const { permissions } = useAuth();
   const { isFavorited, toggle, toggling } = useFavorites();
-  const [showToast, setShowToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<ToastType | null>(null);
 
   // Only render if user has read permission for this module
   const canRead = permissions.some((p: any) => p.module_name === moduleName && p.can_read);
@@ -40,7 +46,7 @@ export const FavoritePageButton: React.FC<FavoritePageButtonProps> = ({
     e.stopPropagation();
     if (isToggling) return;
 
-    const added = await toggle({
+    const result = await toggle({
       type: 'MENU',
       key: favoriteKey,
       label,
@@ -49,44 +55,46 @@ export const FavoritePageButton: React.FC<FavoritePageButtonProps> = ({
       icon: icon ?? null,
     });
 
-    setShowToast({ msg: added ? 'Adicionado aos favoritos.' : 'Removido dos favoritos.', ok: true });
-    setTimeout(() => setShowToast(null), 2000);
+    const id = `favorito-${favoriteKey}-${Date.now()}`;
+    if (result === null || result === undefined) {
+      setFeedback({ id, type: 'error', message: FAVORITE_ERROR_MESSAGE });
+    } else {
+      setFeedback({ id, type: 'success', message: result ? 'Adicionado aos favoritos.' : 'Removido dos favoritos.' });
+    }
   };
 
   return (
-    <div className={`relative inline-flex items-center ${className}`}>
+    <div className={cn('relative inline-flex items-center', className)}>
       <button
         type="button"
         onClick={handleToggle}
         disabled={isToggling}
         title={favorited ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}
         aria-label={favorited ? `Remover ${label} dos favoritos` : `Adicionar ${label} aos favoritos`}
-        className={`flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded-lg transition-all duration-150 disabled:opacity-50 ${
+        aria-pressed={favorited}
+        className={cn(
+          'flex min-h-8 items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-medium transition-colors duration-150 disabled:opacity-50',
           favorited
-            ? 'text-amber-500 bg-amber-50 hover:bg-amber-100 border border-amber-200'
-            : 'text-slate-400 hover:text-amber-500 hover:bg-amber-50 border border-transparent hover:border-amber-200'
-        }`}
+            ? 'border-warning-border bg-warning-bg text-warning-fg hover:bg-amber-100'
+            : 'border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50 hover:text-slate-900',
+        )}
       >
         {isToggling ? (
-          <div className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
+          <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
         ) : (
           <Star
-            className="w-3.5 h-3.5"
+            className={cn('h-3.5 w-3.5', favorited && 'text-amber-500')}
             fill={favorited ? 'currentColor' : 'none'}
             strokeWidth={2}
+            aria-hidden="true"
           />
         )}
         <span className="hidden sm:inline">{favorited ? 'Favoritado' : 'Favoritar'}</span>
       </button>
 
-      {/* Mini toast */}
-      {showToast && (
-        <div
-          className={`absolute top-full left-0 mt-1 px-2.5 py-1 text-[10px] font-semibold rounded shadow-md whitespace-nowrap z-50 ${
-            showToast.ok ? 'bg-green-600 text-white' : 'bg-red-600 text-white'
-          }`}
-        >
-          {showToast.msg}
+      {feedback && (
+        <div className="absolute left-0 top-full z-50 mt-1">
+          <Toast toast={feedback} onClose={() => setFeedback(null)} />
         </div>
       )}
     </div>

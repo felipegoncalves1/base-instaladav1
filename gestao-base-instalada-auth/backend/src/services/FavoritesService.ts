@@ -23,6 +23,34 @@ export interface UserFavorite {
   sort_order: number;
 }
 
+const FAVORITE_TYPES = ['MENU', 'ACTION', 'FILTER'] as const;
+const FAVORITE_MAX_LENGTH: Array<[keyof FavoritePayload, string, number]> = [
+  ['key', 'key', 100], ['label', 'label', 200], ['route', 'route', 500],
+  ['icon', 'icon', 100], ['moduleName', 'moduleName', 100],
+];
+
+/**
+ * Tipo fora da lista ou texto acima do tamanho da coluna caía no erro do banco (500).
+ * Agora responde 400 no campo.
+ */
+export function validateFavoritePayload(payload: FavoritePayload): void {
+  if (!FAVORITE_TYPES.includes(payload.type as any)) {
+    throw Object.assign(new Error(`Tipo de favorito inválido. Use: ${FAVORITE_TYPES.join(', ')}.`), { status: 400, field: 'type' });
+  }
+  for (const [prop, field, max] of FAVORITE_MAX_LENGTH) {
+    const value = payload[prop];
+    if (value !== null && value !== undefined && typeof value !== 'string') {
+      throw Object.assign(new Error(`${field} deve ser texto.`), { status: 400, field });
+    }
+    if (typeof value === 'string' && value.length > max) {
+      throw Object.assign(new Error(`${field} deve ter no máximo ${max} caracteres.`), { status: 400, field });
+    }
+  }
+  if (payload.sortOrder !== undefined && !Number.isInteger(payload.sortOrder)) {
+    throw Object.assign(new Error('sortOrder deve ser um número inteiro.'), { status: 400, field: 'sortOrder' });
+  }
+}
+
 export class FavoritesService {
 
   // Check if user has can_read for the given module in their current permissions
@@ -51,6 +79,8 @@ export class FavoritesService {
     ip?: string,
     ua?: string
   ): Promise<{ added: boolean; favorite: UserFavorite | null }> {
+    validateFavoritePayload(payload);
+
     // Validate permission before adding
     if (!this.hasReadPermission(permissions, payload.moduleName)) {
       const err: any = new Error(`Permissão negada para favoritar o módulo "${payload.moduleName}".`);

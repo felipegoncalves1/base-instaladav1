@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Filiais } from '../pages/Filiais';
 
@@ -41,9 +41,10 @@ function renderPage() {
 describe('Filiais - Renderização', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renderiza o título Filiais', () => {
+  it('renderiza o título Filiais como único h1', () => {
     renderPage();
-    expect(screen.getByText('Filiais')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Filiais' })).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
   it('renderiza subtítulo', () => {
@@ -79,18 +80,16 @@ describe('Filiais - Renderização', () => {
     });
   });
 
-  it('exibe badge Ativo para status ATIVO', async () => {
+  it('exibe badge Ativa para situação ATIVO (FIL-01: Ativa/Inativa)', async () => {
     renderPage();
-    await waitFor(() => {
-      expect(screen.getByText('Ativo')).toBeInTheDocument();
-    });
+    await screen.findByText('Filial São Paulo');
+    expect(within(screen.getByRole('table')).getByText('Ativa')).toBeInTheDocument();
   });
 
-  it('exibe badge Inativo para status INATIVO', async () => {
+  it('exibe badge Inativa para situação INATIVO', async () => {
     renderPage();
-    await waitFor(() => {
-      expect(screen.getByText('Inativo')).toBeInTheDocument();
-    });
+    await screen.findByText('Filial São Paulo');
+    expect(within(screen.getByRole('table')).getByText('Inativa')).toBeInTheDocument();
   });
 
   it('exibe código de terceiros na listagem', async () => {
@@ -137,7 +136,7 @@ describe('Filiais - Filtros', () => {
 
   it('renderiza campo de busca', () => {
     renderPage();
-    expect(screen.getByPlaceholderText(/código, nome, cnpj/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/código, descrição, cnpj/i)).toBeInTheDocument();
   });
 
   it('renderiza seletor de status', () => {
@@ -146,8 +145,26 @@ describe('Filiais - Filtros', () => {
     expect(selects.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('renderiza botão Buscar', () => {
+  it('busca é aplicada sem botão "Buscar", após parar de digitar', async () => {
+    const { filiaisService } = await import('../services/filiaisService');
     renderPage();
-    expect(screen.getByRole('button', { name: /buscar/i })).toBeInTheDocument();
+    await screen.findByText('Filial São Paulo');
+    expect(screen.queryByRole('button', { name: /^buscar$/i })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/código, descrição, cnpj/i), { target: { value: 'RJ' } });
+    await waitFor(() => {
+      expect(filiaisService.list).toHaveBeenCalledWith(expect.objectContaining({ search: 'RJ', page: 1 }));
+    });
+  });
+
+  it('filtro de situação exibe rótulos e envia o código', async () => {
+    const { filiaisService } = await import('../services/filiaisService');
+    renderPage();
+    await screen.findByText('Filial São Paulo');
+    const status = screen.getByLabelText('Situação');
+    expect(within(status).getByRole('option', { name: 'Inativa' })).toHaveValue('INATIVO');
+    fireEvent.change(status, { target: { value: 'INATIVO' } });
+    await waitFor(() => {
+      expect(filiaisService.list).toHaveBeenCalledWith(expect.objectContaining({ status: 'INATIVO' }));
+    });
   });
 });

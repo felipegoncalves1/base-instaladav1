@@ -18,6 +18,8 @@ interface WelcomeData {
 interface QuickAction {
   key: string;
   label: string;
+  /** Frase curta com a intenção da ação (exibida sob o rótulo). */
+  description: string;
   route: string;
   moduleName: string;
   icon: string;
@@ -38,21 +40,38 @@ interface AuthorizedProjectsData {
   items: Array<{ id: number; codigo_projeto: string; nome_projeto: string; status: string }>;
 }
 
-// ─── Quick actions catalog ────────────────────────────────────────────────────
+// ─── Destinos ─────────────────────────────────────────────────────────────────
+// Rotas que existem em frontend/src/App.tsx. Atalhos e pendências apontam para
+// a tela que executa a tarefa (D-21: a aprovação fica em /aprovacoes/usuarios).
 
-const ALL_QUICK_ACTIONS: Array<QuickAction & { requiredAction: 'create' | 'read' }> = [
-  { key: 'ver_dashboard',    label: 'Dashboard',          route: '/dashboard',            moduleName: 'dashboard',          icon: 'layout-dashboard', requiredAction: 'read' },
-  { key: 'ver_base',         label: 'Base Instalada',     route: '/base-instalada',       moduleName: 'base_instalada',     icon: 'database',         requiredAction: 'read' },
-  { key: 'novo_ciclo',       label: 'Novo Ciclo',         route: '/base-instalada',       moduleName: 'base_instalada',     icon: 'plus-circle',      requiredAction: 'create' },
-  { key: 'ver_ativos',       label: 'Ativos',             route: '/ativos',               moduleName: 'ativos',             icon: 'hard-drive',       requiredAction: 'read' },
-  { key: 'novo_ativo',       label: 'Novo Ativo',         route: '/ativos?action=new',    moduleName: 'ativos',             icon: 'hard-drive',       requiredAction: 'create' },
-  { key: 'ver_clientes',     label: 'Clientes',           route: '/clientes',             moduleName: 'clientes',           icon: 'user-check',       requiredAction: 'read' },
-  { key: 'novo_cliente',     label: 'Novo Cliente',       route: '/clientes?action=new',  moduleName: 'clientes',           icon: 'user-plus',        requiredAction: 'create' },
-  { key: 'ver_projetos',     label: 'Projetos',           route: '/projetos',             moduleName: 'projetos',           icon: 'folder-kanban',    requiredAction: 'read' },
-  { key: 'novo_projeto',     label: 'Novo Projeto',       route: '/projetos?action=new',  moduleName: 'projetos',           icon: 'folder-plus',      requiredAction: 'create' },
-  { key: 'ver_contratos',    label: 'Contratos',          route: '/contratos',            moduleName: 'contratos',          icon: 'file-text',        requiredAction: 'read' },
-  { key: 'novo_contrato',    label: 'Novo Contrato',      route: '/contratos?action=new', moduleName: 'contratos',          icon: 'file-plus',        requiredAction: 'create' },
-  { key: 'aprovar_usuarios', label: 'Aprovar Usuários',   route: '/settings/approvals',   moduleName: 'aprovacao_usuarios', icon: 'user-check',       requiredAction: 'read' },
+export const HOME_ROUTES = {
+  aprovacaoUsuarios: '/aprovacoes/usuarios',
+  baseInstaladaGeral: '/base-instalada/geral',
+  ativos: '/ativos',
+  contratos: '/contratos',
+} as const;
+
+/** Visão geral da Base Instalada já filtrada (a tela lê ?status= e ?situacao=). */
+const baseInstaladaFiltrada = (filtros: { status?: string; situacao?: string }) => {
+  const qs = new URLSearchParams(Object.entries(filtros).filter(([, v]) => !!v) as [string, string][]).toString();
+  return qs ? `${HOME_ROUTES.baseInstaladaGeral}?${qs}` : HOME_ROUTES.baseInstaladaGeral;
+};
+
+// ─── Quick actions catalog ────────────────────────────────────────────────────
+// D-20 / UX-042: só ações de tarefa, com destino direto. Atalhos de navegação
+// (Dashboard, Ativos, Clientes…) ficam no menu e não se repetem aqui.
+// "?action=new" abre o formulário de criação nas telas que leem o parâmetro
+// (Base Instalada geral, Ativos, Contratos, Projetos, Clientes).
+
+export type QuickActionDefinition = QuickAction & { requiredAction: 'create' | 'read' };
+
+export const QUICK_ACTIONS_CATALOG: ReadonlyArray<QuickActionDefinition> = [
+  { key: 'novo_ciclo',       label: 'Novo ciclo',       description: 'Registrar a instalação de um equipamento', route: `${HOME_ROUTES.baseInstaladaGeral}?action=new`, moduleName: 'base_instalada', icon: 'plus-circle', requiredAction: 'create' },
+  { key: 'novo_ativo',       label: 'Novo ativo',       description: 'Cadastrar um equipamento',                 route: '/ativos?action=new',           moduleName: 'ativos',             icon: 'hard-drive',  requiredAction: 'create' },
+  { key: 'novo_contrato',    label: 'Novo contrato',    description: 'Cadastrar um contrato ou aditivo',         route: '/contratos?action=new',        moduleName: 'contratos',          icon: 'file-plus',   requiredAction: 'create' },
+  { key: 'novo_projeto',     label: 'Novo projeto',     description: 'Abrir um projeto de implantação',          route: '/projetos?action=new',         moduleName: 'projetos',           icon: 'folder-plus', requiredAction: 'create' },
+  { key: 'novo_cliente',     label: 'Novo cliente',     description: 'Cadastrar um cliente',                     route: '/clientes?action=new',         moduleName: 'clientes',           icon: 'user-plus',   requiredAction: 'create' },
+  { key: 'aprovar_usuarios', label: 'Aprovar usuários', description: 'Analisar solicitações de acesso',          route: HOME_ROUTES.aprovacaoUsuarios,  moduleName: 'aprovacao_usuarios', icon: 'user-check',  requiredAction: 'read' },
 ];
 
 // ─── HomeService ──────────────────────────────────────────────────────────────
@@ -69,14 +88,25 @@ export class HomeService {
     return false;
   }
 
-  // Apply PROJECT_RESTRICTED filter to a query
+  /** Ações rápidas permitidas ao perfil (mesma regra de permissão de antes). */
+  public static buildQuickActions(perms: EffectivePermission[]): QuickAction[] {
+    return QUICK_ACTIONS_CATALOG
+      .filter(a => HomeService.can(perms, a.moduleName, a.requiredAction))
+      .map(({ key, label, description, route, moduleName, icon }) => ({ key, label, description, route, moduleName, icon }));
+  }
+
+  // Apply PROJECT_RESTRICTED filter to a query.
+  // Ciclo sem projeto entra, como na listagem da Base Instalada e no dashboard
+  // (antes a Início escondia essas pendências de quem tem acesso restrito).
   private static applyProjectScope<T extends object>(
     q: any,
     scope: OperationalScope,
     projectIdColumn = 'projeto_id'
   ) {
     if (!scope.isGlobalBuAccess && scope.allowedProjectIds.length > 0) {
-      q = q.whereIn(projectIdColumn, scope.allowedProjectIds);
+      q = q.where(function (this: any) {
+        this.whereIn(projectIdColumn, scope.allowedProjectIds).orWhereNull(projectIdColumn);
+      });
     } else if (!scope.isGlobalBuAccess && scope.allowedProjectIds.length === 0) {
       // No access at all
       q = q.whereRaw('1 = 0');
@@ -128,10 +158,7 @@ export class HomeService {
       authorizedProjectsCount: scope.accessMode === 'PROJECT_RESTRICTED' ? scope.allowedProjectIds.length : null,
     };
 
-    // Quick actions
-    const quickActions: QuickAction[] = ALL_QUICK_ACTIONS
-      .filter(a => HomeService.can(perms, a.moduleName, a.requiredAction))
-      .map(({ key, label, route, moduleName, icon }) => ({ key, label, route, moduleName, icon }));
+    const quickActions = HomeService.buildQuickActions(perms);
 
     return { welcome, quickActions, pending: pendingData, authorizedProjects: authorizedProjectsData, favorites: favoritesData };
   }
@@ -231,7 +258,7 @@ export class HomeService {
         label: `${n(pendingUsers)} usuário${n(pendingUsers) > 1 ? 's' : ''} aguardando aprovação`,
         count: n(pendingUsers),
         description: 'Solicitações aguardando análise administrativa',
-        route: '/settings/approvals',
+        route: HOME_ROUTES.aprovacaoUsuarios,
         severity: 'warning',
       });
     }
@@ -242,7 +269,7 @@ export class HomeService {
         label: `${n(devolucaoCnt)} ciclo${n(devolucaoCnt) > 1 ? 's' : ''} em processo de devolução`,
         count: n(devolucaoCnt),
         description: 'Equipamentos aguardando conclusão da devolução',
-        route: '/base-instalada',
+        route: baseInstaladaFiltrada({ status: 'EM_PROCESSO_DEVOLUCAO', situacao: 'ATIVO' }),
         severity: 'danger',
       });
     }
@@ -253,7 +280,7 @@ export class HomeService {
         label: `${n(pendenteCnt)} ciclo${n(pendenteCnt) > 1 ? 's' : ''} pendente${n(pendenteCnt) > 1 ? 's' : ''}`,
         count: n(pendenteCnt),
         description: 'Ciclos criados mas ainda não em implantação',
-        route: '/base-instalada',
+        route: baseInstaladaFiltrada({ status: 'PENDENTE', situacao: 'ATIVO' }),
         severity: 'info',
       });
     }
@@ -264,7 +291,7 @@ export class HomeService {
         label: `${n(implantacaoCnt)} ciclo${n(implantacaoCnt) > 1 ? 's' : ''} em implantação`,
         count: n(implantacaoCnt),
         description: 'Equipamentos em processo de implantação',
-        route: '/base-instalada',
+        route: baseInstaladaFiltrada({ status: 'EM_IMPLANTACAO', situacao: 'ATIVO' }),
         severity: 'info',
       });
     }
@@ -275,7 +302,8 @@ export class HomeService {
         label: `${n(semMonitoramento)} ciclo${n(semMonitoramento) > 1 ? 's' : ''} sem monitoramento`,
         count: n(semMonitoramento),
         description: 'Equipamentos ativos sem monitoramento ativado',
-        route: '/base-instalada',
+        // Não há filtro de monitoramento na lista: abre os ciclos em aberto.
+        route: baseInstaladaFiltrada({ situacao: 'ATIVO' }),
         severity: 'warning',
       });
     }
@@ -286,7 +314,7 @@ export class HomeService {
         label: `${n(ativosSemelCiclo)} ativo${n(ativosSemelCiclo) > 1 ? 's' : ''} sem ciclo ativo`,
         count: n(ativosSemelCiclo),
         description: 'Equipamentos cadastrados sem ciclo de base instalada ativo',
-        route: '/ativos',
+        route: HOME_ROUTES.ativos,
         severity: 'info',
       });
     }
@@ -297,7 +325,7 @@ export class HomeService {
         label: `${n(contratosVencendo)} contrato${n(contratosVencendo) > 1 ? 's' : ''} próximo${n(contratosVencendo) > 1 ? 's' : ''} do vencimento`,
         count: n(contratosVencendo),
         description: 'Contratos ativos com vencimento nos próximos 60 dias',
-        route: '/contratos',
+        route: HOME_ROUTES.contratos,
         severity: 'warning',
       });
     }

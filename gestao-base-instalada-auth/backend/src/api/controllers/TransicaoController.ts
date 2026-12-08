@@ -179,7 +179,7 @@ export class TransicaoController {
           'csh.motivo',
           'csh.justificativa',
           'csh.changed_at',
-          db.raw(`CONCAT(IFNULL(u.nome, ''), ' (', IFNULL(u.username, ''), ')') as changed_by_name`),
+          db.raw(`CONCAT(IFNULL(u.name, ''), ' (', IFNULL(u.login, ''), ')') as changed_by_name`),
           db.raw(`JSON_EXTRACT(csh.metadata_json, '$.cicloCodigo') as ciclo_codigo`)
         );
 

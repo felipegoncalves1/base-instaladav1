@@ -102,7 +102,7 @@ describe('AppModal', () => {
   it('botão fechar chama onClose', () => {
     const onClose = vi.fn();
     render(<AppModal open onClose={onClose} title="T"><p>b</p></AppModal>);
-    fireEvent.click(screen.getByLabelText('Fechar'));
+    fireEvent.click(screen.getByLabelText('Fechar janela'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -162,7 +162,7 @@ describe('AppDrawer', () => {
   it('botão fechar chama onClose', () => {
     const onClose = vi.fn();
     render(<AppDrawer open onClose={onClose} title="T"><p>d</p></AppDrawer>);
-    fireEvent.click(screen.getByLabelText('Fechar'));
+    fireEvent.click(screen.getByLabelText('Fechar painel'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

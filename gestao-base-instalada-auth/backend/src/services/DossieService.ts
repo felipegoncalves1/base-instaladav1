@@ -6,11 +6,16 @@ import { AttachmentsService } from './AttachmentsService';
 
 function n(v: any): number { return Number(v ?? 0); }
 
-/** Apply PROJECT_RESTRICTED filter to a ciclos query */
+/**
+ * Apply PROJECT_RESTRICTED filter to a ciclos query.
+ * Ciclo sem projeto entra, como na listagem da Base Instalada, na Início e no dashboard.
+ */
 function applyScopeFilter(q: any, scope: OperationalScope) {
   if (!scope.isGlobalBuAccess) {
     if (scope.allowedProjectIds.length === 0) return q.whereRaw('1=0');
-    q = q.whereIn('bic.projeto_id', scope.allowedProjectIds);
+    q = q.where(function (this: any) {
+      this.whereIn('bic.projeto_id', scope.allowedProjectIds).orWhereNull('bic.projeto_id');
+    });
   }
   return q;
 }
@@ -65,6 +70,7 @@ export class DossieService {
       .select(
         'bic.id', 'bic.ciclo_codigo', 'bic.status', 'bic.situacao',
         'bic.data_inicio', 'bic.data_fim', 'bic.monitoramento',
+        'bic.motivo_monitoramento', 'bic.status_operacional',
         'bic.valor_amortizacao', 'bic.saldo_residual',
         'bic.parcela_total', 'bic.parcela_atual',
         'bic.nf_saida', 'bic.nf_saida_serie', 'bic.filial_saida_id',
@@ -79,8 +85,11 @@ export class DossieService {
       .orderBy('bic.data_inicio', 'desc');
 
     // 3. Summary
-    const totalCiclos = allCiclos.length;
-    const cicloAtual  = allCiclos.find((c: any) => c.situacao === 'ATIVO') ?? null;
+    // "Ciclo atual" = ciclo ainda não encerrado (situação ATIVO, qualquer status).
+    // "Ciclos ativos" (D-15) = só status ATIVO.
+    const totalCiclos  = allCiclos.length;
+    const cicloAtual   = allCiclos.find((c: any) => c.situacao === 'ATIVO') ?? null;
+    const ciclosAtivos = allCiclos.filter((c: any) => c.status === 'ATIVO').length;
 
     const stats = await db('base_instalada_ciclos as bic')
       .where({ 'bic.ativo_id': ativoId, 'bic.business_unit_id': buId })
@@ -117,6 +126,7 @@ export class DossieService {
       ativo,
       summary: {
         totalCiclos,
+        ciclosAtivos,
         hasCicloAtual: !!cicloAtual,
         clienteAtual:    cicloAtual?.cliente_nome   ?? null,
         projetoAtual:    cicloAtual?.nome_projeto    ?? null,
@@ -199,6 +209,7 @@ export class DossieService {
       .where({ 'bic.contrato_id': contratoId, 'bic.business_unit_id': buId })
       .whereNull('bic.deleted_at');
 
+    // D-15: "Ciclos ativos" conta só o STATUS ATIVO (não a situação do ciclo).
     const [statsRow] = await statsQ.select(
       db.raw(`COUNT(bic.id)                                                         AS total_ciclos`),
       db.raw(`SUM(CASE WHEN bic.status='ATIVO'                  THEN 1 ELSE 0 END) AS ciclos_ativos`),

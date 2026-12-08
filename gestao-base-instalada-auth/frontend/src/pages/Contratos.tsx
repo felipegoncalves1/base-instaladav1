@@ -1,23 +1,51 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Search, Check, BookOpen } from 'lucide-react';
-import { Pagination } from '../components/ui/Pagination';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Ban, BookOpen, Building2, Pencil, Plus } from 'lucide-react';
+import { z } from 'zod';
 import { useAuth } from '../context/AuthContext';
-import { Toast } from '../components/ui/Toast';
-import { AppModal } from '../components/AppModal';
-import { ConfirmDialog as AppConfirmDialog } from '../components/ConfirmDialog';
-import type { ToastType } from '../components/ui/Toast';
+import { AppDrawer } from '../components/AppDrawer';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FavoritePageButton } from '../components/FavoritePageButton';
+import { SearchableSelect, type SearchableSelectOption } from '../components/SearchableSelect';
+import {
+  Badge,
+  Button,
+  DataTable,
+  DateRangeFilter,
+  DialogCancelButton,
+  EmptyState,
+  ErrorState,
+  Field,
+  FilterBar,
+  Form,
+  FormErrorSummary,
+  FormField,
+  FormRootError,
+  IconButton,
+  Input,
+  PageHeader,
+  Pagination,
+  Select,
+  StatusBadge,
+  Textarea,
+  notify,
+  useZodForm,
+  type DataTableColumn,
+  type DateRange,
+  applyApiErrors,
+} from '../components/ui';
 import { contratosService } from '../services/contratosService';
 import type { Contrato, CreateContratoPayload, UpdateContratoPayload } from '../services/contratosService';
-import { SkeletonTable } from '../components/ui/SkeletonTable';
-import { FavoritePageButton } from '../components/FavoritePageButton';
 import { projetosService } from '../services/projetosService';
 import type { Projeto } from '../services/projetosService';
-import { SearchableSelect } from '../components/SearchableSelect';
+import { enumLabel, enumOptions, statusOptions, TIPO_CONTRATO_LABELS } from '../utils/enumLabels';
+import { formatDate, pluralize, toDateInputValue } from '../utils/format';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useRestorableState, useUpdateEffect } from '../hooks/useRestorableState';
+import { ExportButton } from '../components/ExportButton';
+import { offerReloadOnConflict, useRecordVersion } from '../hooks/useRecordVersion';
 
-// â”€â”€â”€ permission hook â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-type ToastVariant = ToastType['type'];
+// ─── permissões ───────────────────────────────────────────────────────────────
 
 function useModulePermission(moduleName: string) {
   const { permissions } = useAuth();
@@ -30,550 +58,678 @@ function useModulePermission(moduleName: string) {
   };
 }
 
-// â”€â”€â”€ types â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-interface FormState {
-  projeto_id: string;
-  numero_contrato: string;
-  tipo: string;
-  descricao: string;
-  data_inicio: string;
-  data_fim: string;
-  status: string;
-}
-
-const emptyForm: FormState = {
-  projeto_id: '',
-  numero_contrato: '',
-  tipo: 'CONTRATO',
-  descricao: '',
-  data_inicio: '',
-  data_fim: '',
-  status: 'ATIVO'
-};
+// ─── formulário ───────────────────────────────────────────────────────────────
 
 const STATUSES = ['ATIVO', 'INATIVO', 'ENCERRADO', 'CANCELADO'];
 const TIPOS = ['CONTRATO', 'ADITIVO'];
+const STATUS_OPTIONS = statusOptions('contrato', STATUSES);
+const TIPO_OPTIONS = enumOptions(TIPO_CONTRATO_LABELS, TIPOS);
+/** Bloco B11 (ABI-13): o filtro "Aditivo sem Contrato pai" fica no próprio filtro de Tipo. */
+const TIPO_SEM_PAI = 'ADITIVO_SEM_PAI';
+const TIPO_FILTER_OPTIONS = [...TIPO_OPTIONS, { value: TIPO_SEM_PAI, label: 'Aditivo sem Contrato pai' }];
+const filtroDoTipo = (tipo: string) => tipo === TIPO_SEM_PAI
+  ? { tipo: 'ADITIVO', sem_contrato_pai: true as const }
+  : { tipo: tipo || undefined };
+const FORM_ID = 'form-contrato';
+const EMPTY = '—';
 
-// â”€â”€â”€ sub-components â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const contratoSchema = z
+  .object({
+    projeto_id: z.string().min(1, 'Projeto é obrigatório.'),
+    // Bloco B10 (ABI-12): até 50 caracteres, único no Projeto sem diferença entre maiúsculas e minúsculas (conferido no servidor).
+    numero_contrato: z.string().trim().min(1, 'Número do contrato é obrigatório.').max(50, 'Número do Contrato permite no máximo 50 caracteres.'),
+    tipo: z.string().min(1, 'Tipo é obrigatório.'),
+    contrato_pai_id: z.string(),
+    descricao: z.string(),
+    data_inicio: z.string(),
+    data_fim: z.string(),
+    status: z.string(),
+  })
+  .refine(v => !v.data_inicio || !v.data_fim || v.data_fim >= v.data_inicio, {
+    message: 'Data de fim deve ser maior ou igual à data de início.',
+    path: ['data_fim'],
+    // Valida as datas mesmo quando outros campos têm erro: todos os erros de uma vez (UX-015).
+    when: payload => {
+      const v = payload.value as { data_inicio?: unknown; data_fim?: unknown } | undefined;
+      return typeof v?.data_inicio === 'string' && typeof v?.data_fim === 'string';
+    },
+  })
+  // Bloco B11 (ABI-13): o Aditivo pertence a um Contrato pai do mesmo Projeto (conferido também no servidor).
+  .refine(v => v.tipo !== 'ADITIVO' || !!v.contrato_pai_id, {
+    message: 'Contrato pai é obrigatório para o Aditivo.',
+    path: ['contrato_pai_id'],
+    when: payload => {
+      const v = payload.value as { tipo?: unknown; contrato_pai_id?: unknown } | undefined;
+      return typeof v?.tipo === 'string' && typeof v?.contrato_pai_id === 'string';
+    },
+  });
 
-// â”€â”€â”€ status badge â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+type ContratoFormValues = z.input<typeof contratoSchema>;
 
-function statusBadgeClass(status: string): string {
-  if (status === 'ATIVO') return 'bg-green-100 text-green-700';
-  if (status === 'CANCELADO') return 'bg-red-100 text-red-700';
-  if (status === 'INATIVO') return 'bg-slate-100 text-slate-600';
-  if (status === 'ENCERRADO') return 'bg-blue-100 text-blue-700';
-  return 'bg-amber-100 text-amber-700';
+const emptyValues: ContratoFormValues = {
+  projeto_id: '',
+  numero_contrato: '',
+  tipo: 'CONTRATO',
+  contrato_pai_id: '',
+  descricao: '',
+  data_inicio: '',
+  data_fim: '',
+  status: 'ATIVO',
+};
+
+function apiErrorMessage(err: unknown): string | undefined {
+  const message = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+  return typeof message === 'string' && message ? message : undefined;
 }
 
-function tipoBadgeClass(tipo: string): string {
-  if (tipo === 'CONTRATO') return 'bg-violet-100 text-violet-700';
-  return 'bg-amber-100 text-amber-700';
-}
-
-// â”€â”€â”€ main component â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── tela ─────────────────────────────────────────────────────────────────────
 
 export const Contratos: React.FC = () => {
-  const { activeBU } = useAuth();
+  const { activeBU, activeProject } = useAuth();
   const perm = useModulePermission('contratos');
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const [items, setItems] = useState<Contrato[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRestorableState('contratos', 'page', 1);
   const pageSize = 10;
 
-  const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterTipo, setFilterTipo] = useState('');
-  const [filterProjetoId, setFilterProjetoId] = useState('');
-  const [filterDataInicio, setFilterDataInicio] = useState('');
-  const [filterDataFim, setFilterDataFim] = useState('');
+  const [search, setSearch] = useRestorableState('contratos', 'search', '');
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const [filterStatus, setFilterStatus] = useRestorableState('contratos', 'filterStatus', '');
+  const [filterTipo, setFilterTipo] = useRestorableState('contratos', 'filterTipo', '');
+  const [filterProjetoId, setFilterProjetoId] = useRestorableState('contratos', 'filterProjetoId', '');
+  // Atalho "Ver os contratos do projeto" (Projetos, PRJ-05): a tela abre filtrada pelo projeto da URL.
+  const projetoDaUrl = searchParams.get('projeto_id');
+  useEffect(() => {
+    if (projetoDaUrl && /^\d+$/.test(projetoDaUrl)) setFilterProjetoId(projetoDaUrl);
+  }, [projetoDaUrl]);
+  const [filterPeriodo, setFilterPeriodo] = useRestorableState<DateRange>('contratos', 'filterPeriodo', { from: '', to: '' });
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef(0);
 
   const [projetos, setProjetos] = useState<Projeto[]>([]);
 
-  const [modalOpen, setModalOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [form, setForm] = useState<FormState>(emptyForm);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const recordVersion = useRecordVersion();
+  const [confirmTarget, setConfirmTarget] = useState<Contrato | null>(null);
+  // Bloco B11 (ABI-13): o Contrato em edição (tipo travado, Contrato pai e aviso do Aditivo antigo) e as opções de Contrato pai.
+  const [editando, setEditando] = useState<Contrato | null>(null);
+  const [opcoesPai, setOpcoesPai] = useState<SearchableSelectOption[]>([]);
+  const [loadingOpcoesPai, setLoadingOpcoesPai] = useState(false);
 
-  const [confirmId, setConfirmId] = useState<number | null>(null);
-  const [confirmName, setConfirmName] = useState('');
-
-  const [toasts, setToasts] = useState<ToastType[]>([]);
-
-  const addToast = useCallback((type: ToastVariant, message: string) => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setToasts(prev => [...prev, { id, type, message }]);
-  }, []);
-
-  const removeToast = useCallback((id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
-  }, []);
+  const form = useZodForm(contratoSchema, { defaultValues: emptyValues });
+  const { isDirty, isSubmitting } = form.formState;
 
   const buId = activeBU?.business_unit_id;
+  // AJ-CTR-02 (bloco B09): a tela segue o Projeto ativo — o servidor lista só os Contratos dele, o filtro "Projeto" mostra só ele (desabilitado) e o
+  // cadastro o assume. Com "Todos os Projetos", os Projetos da abrangência, como antes.
+  const projetoAtivoId = activeProject ? String(activeProject.id) : '';
+  const projetoAtivoOptions = activeProject ? [{ value: projetoAtivoId, label: `${activeProject.codigo} — ${activeProject.nome}` }] : null;
+  const filtroProjetoId = projetoAtivoId || filterProjetoId;
 
   const loadProjetos = useCallback(async () => {
     if (!buId) return;
+    // Com Projeto ativo, a única opção é ele (sem consultar a lista de Projetos).
+    if (projetoAtivoId) { setProjetos([]); return; }
     try {
-      const res = await projetosService.list({ status: 'ATIVO', pageSize: 100 });
+      // Todas as situações (o filtro também mostra os projetos Inativos, Bloqueados, Encerrados...); o formulário oferece só os Ativos.
+      const res = await projetosService.list({ pageSize: 100 });
       const result = res.data?.data;
       setProjetos(result?.data ?? []);
     } catch {
       setProjetos([]);
     }
-  }, [buId]);
+  }, [buId, projetoAtivoId]);
 
   const loadContratos = useCallback(async () => {
     if (!buId) return;
+    // Só a resposta da última consulta é exibida (UX-031).
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await contratosService.list({
         page,
         pageSize,
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: filterStatus || undefined,
-        tipo: filterTipo || undefined,
-        projeto_id: filterProjetoId ? Number(filterProjetoId) : undefined,
-        data_inicio: filterDataInicio || undefined,
-        data_fim: filterDataFim || undefined
+        ...filtroDoTipo(filterTipo),
+        projeto_id: filtroProjetoId ? Number(filtroProjetoId) : undefined,
+        data_inicio: filterPeriodo.from || undefined,
+        data_fim: filterPeriodo.to || undefined
       });
+      if (requestId !== requestRef.current) return;
       const result = res.data?.data;
       setItems(result?.data ?? []);
       setTotal(result?.total ?? 0);
-    } catch {
-      setError('Erro ao carregar contratos.');
+    } catch (err) {
+      if (requestId !== requestRef.current) return;
+      setError(apiErrorMessage(err) ?? 'Verifique sua conexão e tente novamente.');
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }, [buId, page, search, filterStatus, filterTipo, filterProjetoId, filterDataInicio, filterDataFim]);
+  }, [buId, page, debouncedSearch, filterStatus, filterTipo, filtroProjetoId, filterPeriodo.from, filterPeriodo.to]);
 
-  useEffect(() => {
+  useUpdateEffect(() => {
     setPage(1);
-  }, [buId, search, filterStatus, filterTipo, filterProjetoId, filterDataInicio, filterDataFim]);
+  }, [buId, debouncedSearch, filterStatus, filterTipo, filtroProjetoId, filterPeriodo.from, filterPeriodo.to]);
 
-  useEffect(() => {
-    loadContratos();
-  }, [loadContratos]);
+  useEffect(() => { loadContratos(); }, [loadContratos]);
+  useEffect(() => { loadProjetos(); }, [loadProjetos]);
 
-  useEffect(() => {
-    loadProjetos();
-  }, [loadProjetos]);
+  // O Projeto ativo não é um filtro que se limpa: é o contexto da sessão (troca em "Trocar empresa ou Projeto").
+  // "Mais filtros": Tipo, Projeto e o período (a busca e o Status ficam à vista).
+  const moreCount = [filterTipo, !projetoAtivoId && filterProjetoId, filterPeriodo.from || filterPeriodo.to].filter(Boolean).length;
+  const hasFilters = !!(search.trim() || filterStatus || moreCount > 0);
 
-  useEffect(() => {
-    if (searchParams.get('action') === 'new' && perm.canCreate) openCreate();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const openCreate = () => {
-    setEditingId(null);
-    setForm(emptyForm);
-    setFormError(null);
-    setModalOpen(true);
+  const clearFilters = () => {
+    setSearch('');
+    setFilterStatus('');
+    setFilterTipo('');
+    setFilterProjetoId('');
+    setFilterPeriodo({ from: '', to: '' });
   };
+
+  // ─── drawer ────────────────────────────────────────────────────────────────
+
+  const abrirInclusao = (inicial: Partial<ContratoFormValues> = {}) => {
+    setEditingId(null);
+    setEditando(null);
+    // AJ-CTR-02: com Projeto ativo, o Contrato novo nasce nele (o campo fica fixo).
+    form.reset({ ...emptyValues, ...inicial, projeto_id: projetoAtivoId || inicial.projeto_id || '' });
+    setDrawerOpen(true);
+  };
+  const openCreate = () => abrirInclusao();
+
+  // Atalho das Ações Rápidas (?action=new) abre o formulário de criação. Bloco B14 (ABI-03): o link da prévia da Solicitação do OE traz os dados
+  // recebidos (?action=new&numero_contrato=...&tipo=...&projeto_id=...) e o formulário abre preenchido.
+  useEffect(() => {
+    if (searchParams.get('action') !== 'new' || !perm.canCreate) return;
+    const inicial = Object.fromEntries((['projeto_id', 'numero_contrato', 'tipo', 'contrato_pai_id', 'descricao', 'data_inicio', 'data_fim'] as const)
+      .map(c => [c, searchParams.get(c) ?? ''] as const).filter(([, v]) => v !== '')) as Partial<ContratoFormValues>;
+    abrirInclusao(inicial);
+  }, []);
 
   const openEdit = (item: Contrato) => {
     setEditingId(item.id);
-    setForm({
+    setEditando(item);
+    recordVersion.clear();
+    Promise.resolve().then(() => contratosService.getById(item.id)).then(res => {
+      const detalhe = res?.data?.data as Contrato | undefined;
+      recordVersion.remember(detalhe);
+      // O detalhe diz se o tipo e o Contrato pai estão travados (há ciclo, Vínculo de Cliente ou Aditivo ligado).
+      if (detalhe) setEditando(atual => (atual?.id === detalhe.id ? { ...atual, ...detalhe } : atual));
+    }).catch(() => undefined);
+    form.reset({
       projeto_id: String(item.projeto_id),
       numero_contrato: item.numero_contrato,
       tipo: item.tipo,
+      contrato_pai_id: item.contrato_pai_id ? String(item.contrato_pai_id) : '',
       descricao: item.descricao ?? '',
-      data_inicio: item.data_inicio ? item.data_inicio.substring(0, 10) : '',
-      data_fim: item.data_fim ? item.data_fim.substring(0, 10) : '',
+      data_inicio: toDateInputValue(item.data_inicio),
+      data_fim: toDateInputValue(item.data_fim),
       status: item.status
     });
-    setFormError(null);
-    setModalOpen(true);
+    setDrawerOpen(true);
   };
 
-  const closeModal = () => {
-    setModalOpen(false);
+  const closeDrawer = () => {
+    setDrawerOpen(false);
     setEditingId(null);
-    setForm(emptyForm);
-    setFormError(null);
+    setEditando(null);
   };
 
-  const handleSave = async () => {
-    if (!form.projeto_id) { setFormError('Projeto é obrigatório.'); return; }
-    if (!form.numero_contrato.trim()) { setFormError('Número do contrato é obrigatório.'); return; }
-    if (!form.tipo) { setFormError('Tipo é obrigatório.'); return; }
-    if (form.data_inicio && form.data_fim && form.data_fim < form.data_inicio) {
-      setFormError('Data de fim deve ser maior ou igual à data de início.');
-      return;
-    }
+  // Bloco B11 (ABI-13): as opções de Contrato pai (Contratos do tipo Contrato do Projeto, não Cancelados) quando o tipo é Aditivo.
+  const tipoForm = form.watch('tipo');
+  const projetoForm = form.watch('projeto_id');
+  const paiAtualId = editando?.contrato_pai_id ?? null;
+  const paiAtualNumero = editando?.numero_contrato_pai ?? null;
+  useEffect(() => {
+    if (!drawerOpen || tipoForm !== 'ADITIVO' || !projetoForm) { setOpcoesPai([]); return; }
+    let cancelled = false;
+    setLoadingOpcoesPai(true);
+    Promise.resolve()
+      .then(() => contratosService.opcoesContratoPai(Number(projetoForm), editingId ?? undefined))
+      .then(res => {
+        if (cancelled) return;
+        const opts: SearchableSelectOption[] = (res?.data?.data ?? []).map(o => ({
+          value: String(o.id),
+          label: o.status === 'ATIVO' ? o.numero_contrato : `${o.numero_contrato} (${o.status.toLowerCase()})`,
+        }));
+        // O Contrato pai atual continua na lista para o rótulo, mesmo que não seja mais uma opção.
+        if (paiAtualId && !opts.some(o => o.value === String(paiAtualId))) {
+          opts.unshift({ value: String(paiAtualId), label: paiAtualNumero ?? `#${paiAtualId}` });
+        }
+        setOpcoesPai(opts);
+      })
+      .catch(() => { if (!cancelled) setOpcoesPai([]); })
+      .finally(() => { if (!cancelled) setLoadingOpcoesPai(false); });
+    return () => { cancelled = true; };
+  }, [drawerOpen, tipoForm, projetoForm, editingId, paiAtualId, paiAtualNumero]);
 
-    setSaving(true);
-    setFormError(null);
+  const onSubmit = async (values: z.output<typeof contratoSchema>) => {
+    const payload: CreateContratoPayload & UpdateContratoPayload = {
+      projeto_id: Number(values.projeto_id),
+      numero_contrato: values.numero_contrato.trim(),
+      tipo: values.tipo,
+      contrato_pai_id: values.tipo === 'ADITIVO' && values.contrato_pai_id ? Number(values.contrato_pai_id) : null,
+      descricao: values.descricao.trim() || undefined,
+      data_inicio: values.data_inicio || undefined,
+      data_fim: values.data_fim || undefined,
+      status: values.status
+    };
     try {
       if (editingId) {
-        const payload: UpdateContratoPayload = {
-          projeto_id: Number(form.projeto_id),
-          numero_contrato: form.numero_contrato.trim(),
-          tipo: form.tipo,
-          descricao: form.descricao.trim() || undefined,
-          data_inicio: form.data_inicio || undefined,
-          data_fim: form.data_fim || undefined,
-          status: form.status
-        };
-        await contratosService.update(editingId, payload);
-        addToast('success', 'Contrato atualizado com sucesso.');
+        await contratosService.update(editingId, { ...payload, ...recordVersion.payload() } as typeof payload);
+        notify.success('Contrato atualizado com sucesso.');
       } else {
-        const payload: CreateContratoPayload = {
-          projeto_id: Number(form.projeto_id),
-          numero_contrato: form.numero_contrato.trim(),
-          tipo: form.tipo,
-          descricao: form.descricao.trim() || undefined,
-          data_inicio: form.data_inicio || undefined,
-          data_fim: form.data_fim || undefined,
-          status: form.status
-        };
         await contratosService.create(payload);
-        addToast('success', 'Contrato criado com sucesso.');
+        notify.success('Contrato criado com sucesso.');
       }
-      closeModal();
+      closeDrawer();
       loadContratos();
-    } catch (err: any) {
-      setFormError(err?.response?.data?.error || 'Erro ao salvar contrato.');
-    } finally {
-      setSaving(false);
+    } catch (err) {
+      const apiError = applyApiErrors(form, err, 'Não foi possível salvar o contrato.');
+      if (editingId) {
+        const id = editingId;
+        offerReloadOnConflict(apiError, () => void contratosService.getById(id).then(res => openEdit(res.data?.data as Contrato)));
+      }
     }
   };
 
-  const handleDelete = (item: Contrato) => {
-    setConfirmId(item.id);
-    setConfirmName(item.numero_contrato);
-  };
+  // ─── cancelamento (o contrato sai da lista; não há como reativar) ────────
 
-  const confirmDelete = async () => {
-    if (!confirmId) return;
+  const confirmCancel = async () => {
+    if (!confirmTarget) return;
     try {
-      await contratosService.delete(confirmId);
-      addToast('success', 'Contrato cancelado com sucesso.');
+      await contratosService.delete(confirmTarget.id);
+      notify.success('Contrato cancelado.');
       loadContratos();
-    } catch (err: any) {
-      addToast('error', err?.response?.data?.error || 'Erro ao cancelar contrato.');
+    } catch (err) {
+      notify.error(apiErrorMessage(err) ?? 'Não foi possível cancelar o contrato.');
     } finally {
-      setConfirmId(null);
-      setConfirmName('');
+      setConfirmTarget(null);
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  // ─── render ────────────────────────────────────────────────────────────────
 
   if (!buId) {
     return (
-      <div className="rounded-2xl border border-dashed border-border bg-secondary/50 px-6 py-10 text-center">
-        <p className="text-sm font-semibold text-foreground">Nenhuma Business Unit ativa</p>
-        <p className="mt-2 text-sm text-muted-foreground">Selecione uma BU no menu superior para acessar o módulo de Contratos.</p>
-      </div>
+      <EmptyState
+        icon={<Building2 className="h-6 w-6" />}
+        title="Nenhuma empresa ativa"
+        description="Selecione a empresa em “Trocar empresa ou Projeto” para acessar o módulo de Contratos."
+        className="rounded-xl border border-dashed border-slate-300 bg-white"
+      />
     );
   }
 
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const dossiePath = (c: Contrato) => `/contratos/${c.id}/dossie`;
+  // O filtro "Projeto" mostra só os Projetos do contexto (AJ-CTR-02): o Projeto ativo ou, com "Todos os Projetos", os da abrangência.
+  const projetoOptions = projetoAtivoOptions ?? projetos.map(p => ({ value: String(p.id), label: `${p.codigo_projeto} — ${p.nome_projeto}` }));
+  // Contrato novo só em Projeto Ativo ("Projeto aceita inclusão", PRJ-03); na edição, o projeto atual continua na lista.
+  const projetoAtualId = form.watch('projeto_id');
+  const projetoOptionsFormulario = projetoAtivoOptions ?? projetos
+    .filter(p => p.status === 'ATIVO' || String(p.id) === projetoAtualId)
+    .map(p => ({ value: String(p.id), label: `${p.codigo_projeto} — ${p.nome_projeto}` }));
+
+  // Mesma condição para o cabeçalho e as células da coluna "Ações" (UX-034).
+  const showActions = perm.canRead || perm.canUpdate || perm.canDelete;
+
+  const columns: DataTableColumn<Contrato>[] = [
+    {
+      id: 'numero',
+      header: 'Número',
+      cell: c => perm.canRead ? (
+        <Link
+          to={dossiePath(c)}
+          title={c.numero_contrato}
+          onClick={e => e.stopPropagation()}
+          className="block max-w-[12rem] truncate font-mono text-sm font-medium text-slate-900 underline-offset-2 hover:text-primary hover:underline"
+        >
+          {c.numero_contrato}
+        </Link>
+      ) : (
+        <span className="block max-w-[12rem] truncate font-mono text-sm font-medium text-slate-900" title={c.numero_contrato}>
+          {c.numero_contrato}
+        </span>
+      ),
+    },
+    {
+      id: 'tipo',
+      header: 'Tipo',
+      // Bloco B11 (ABI-13): o Aditivo mostra o Contrato pai; o Aditivo antigo sem Contrato pai, o aviso.
+      cell: c => (
+        <span className="text-slate-700">
+          {enumLabel(TIPO_CONTRATO_LABELS, c.tipo)}
+          {c.tipo === 'ADITIVO' && (c.numero_contrato_pai
+            ? <span className="block text-xs text-slate-600">de {c.numero_contrato_pai}</span>
+            : <span className="block" title={c.aviso ?? undefined}><Badge tone="warning">Sem Contrato pai</Badge></span>)}
+        </span>
+      ),
+    },
+    {
+      id: 'projeto',
+      header: 'Projeto',
+      cell: c => {
+        const full = [c.projeto_codigo, c.projeto_nome].filter(Boolean).join(' — ');
+        return (
+          <span className="block max-w-[20rem] truncate" title={full || undefined}>
+            {c.projeto_codigo && <span className="font-mono text-xs text-slate-600">{c.projeto_codigo}</span>}
+            {c.projeto_nome && <span className="ml-1.5 text-slate-800">{c.projeto_nome}</span>}
+            {!full && EMPTY}
+          </span>
+        );
+      },
+    },
+    {
+      id: 'inicio',
+      header: 'Início',
+      cell: c => <span className="whitespace-nowrap tabular-nums text-slate-700">{formatDate(c.data_inicio)}</span>,
+    },
+    {
+      id: 'fim',
+      header: 'Fim',
+      cell: c => <span className="whitespace-nowrap tabular-nums text-slate-700">{formatDate(c.data_fim)}</span>,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: c => <StatusBadge domain="contrato" status={c.status} />,
+    },
+  ];
+
+  if (showActions) {
+    columns.push({
+      id: 'acoes',
+      header: 'Ações',
+      actions: true,
+      cell: c => (
+        <>
+          {perm.canRead && (
+            <IconButton
+              label={`Ver dossiê do contrato ${c.numero_contrato}`}
+              icon={<BookOpen />}
+              onClick={() => navigate(dossiePath(c))}
+            />
+          )}
+          {perm.canUpdate && (
+            <IconButton label={`Editar contrato ${c.numero_contrato}`} icon={<Pencil />} onClick={() => openEdit(c)} />
+          )}
+          {perm.canDelete && (
+            <IconButton
+              label={`Cancelar contrato ${c.numero_contrato}`}
+              icon={<Ban />}
+              onClick={() => setConfirmTarget(c)}
+              className={perm.canRead || perm.canUpdate ? 'ml-2' : undefined}
+            />
+          )}
+        </>
+      ),
+    });
+  }
+
+  // A linha inteira abre o dossiê (UX-045): clique ou Enter. O DataTable ignora o
+  // clique com seleção de texto, modificadores ou em controles da linha; o link do
+  // número continua sendo o caminho para abrir em nova aba.
+  const handleRowClick = perm.canRead ? (c: Contrato) => navigate(dossiePath(c)) : undefined;
+
+  const emptyState = (
+    <EmptyState
+      compact
+      title="Nenhum contrato encontrado para os filtros aplicados."
+      action={hasFilters && <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button>}
+    />
+  );
+
   return (
     <div className="space-y-6">
-      {/* Toast container */}
-      <div className="fixed top-4 right-4 z-50 space-y-2 min-w-[300px]">
-        {toasts.map(t => (
-          <Toast key={t.id} toast={t} onClose={removeToast} />
-        ))}
-      </div>
-
-      <AppConfirmDialog
-        open={confirmId !== null}
-        title="Confirmar ação"
-        message={`Deseja cancelar o contrato "${confirmName}"? Esta ação não pode ser desfeita.`}
-        onConfirm={confirmDelete}
-        onCancel={() => { setConfirmId(null); setConfirmName(''); }}
+      <ConfirmDialog
+        open={confirmTarget !== null}
+        variant="destructive"
+        title="Cancelar contrato"
+        confirmLabel="Cancelar contrato"
+        message={`O contrato "${confirmTarget?.numero_contrato ?? ''}" será cancelado e deixará de aparecer na lista.`}
+        description="Os Vínculos de Cliente Ativos com o contrato são encerrados na mesma operação (os vínculos da loja só com o Projeto continuam)."
+        consequence="final"
+        onConfirm={confirmCancel}
+        onCancel={() => setConfirmTarget(null)}
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-800">Contratos e Aditivos</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Gerenciamento de contratos e aditivos da Business Unit ativa</p>
-          </div>
-          <FavoritePageButton moduleName="contratos" favoriteKey="contratos" label="Contratos" route="/contratos" icon="file-text" />
-        </div>
-        {perm.canCreate && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary rounded-lg hover:bg-primary/90 shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Novo
-          </button>
+      <PageHeader
+        title="Contratos e aditivos"
+        description={activeProject
+          ? `Contratos e aditivos do Projeto ativo ${activeProject.codigo} — ${activeProject.nome}.`
+          : 'Contratos e aditivos dos Projetos da sua abrangência na empresa ativa.'}
+        meta={<FavoritePageButton moduleName="contratos" favoriteKey="contratos" label="Contratos" route="/contratos" icon="file-text" />}
+        actions={perm.canCreate && (
+          <Button leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={openCreate}>
+            Novo contrato
+          </Button>
         )}
-      </div>
+      />
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-        <div className="relative xl:col-span-2">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <input
-            type="text"
-            placeholder="Buscar por número, descrição ou projeto..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
+      {/* Filtros: busca única + Status; o resto em "Mais filtros" (padrão global de filtros). O período ocupa duas colunas e quebra de linha
+          quando falta espaço (UX-022). */}
+      <FilterBar
+        restoreKey="contratos"
+        search={{
+          label: 'Buscar contratos',
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Número do contrato ou do contrato pai, descrição, código ou nome do Projeto...',
+        }}
+        primary={(
+          <Field label="Status">
+            <Select
+              placeholder="Todos os status"
+              options={STATUS_OPTIONS}
+              value={filterStatus}
+              onChange={e => setFilterStatus(e.target.value)}
+            />
+          </Field>
+        )}
+        moreCount={moreCount}
+        hasFilters={hasFilters}
+        onClear={clearFilters}
+      >
+        <Field label="Tipo">
+          <Select
+            placeholder="Todos os tipos"
+            options={TIPO_FILTER_OPTIONS}
+            value={filterTipo}
+            onChange={e => setFilterTipo(e.target.value)}
           />
-        </div>
+        </Field>
 
-        <select
-          value={filterStatus}
-          onChange={e => setFilterStatus(e.target.value)}
-          className="px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 text-slate-700"
+        <Field
+          label="Projeto"
+          description={activeProject ? 'Projeto ativo da sessão. Para ver outro, use “Trocar empresa ou Projeto”.' : undefined}
         >
-          <option value="">Todos os status</option>
-          {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
+          <SearchableSelect
+            options={projetoOptions}
+            value={filtroProjetoId}
+            onChange={setFilterProjetoId}
+            disabled={!!activeProject}
+            placeholder="Todos os projetos"
+            emptyLabel="Todos os projetos"
+          />
+        </Field>
 
-        <select
-          value={filterTipo}
-          onChange={e => setFilterTipo(e.target.value)}
-          className="px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 text-slate-700"
-        >
-          <option value="">Todos os tipos</option>
-          {TIPOS.map(t => <option key={t} value={t}>{t}</option>)}
-        </select>
-
-        <SearchableSelect
-          options={projetos.map(p => ({ value: String(p.id), label: `${p.codigo_projeto} — ${p.nome_projeto}` }))}
-          value={filterProjetoId}
-          onChange={setFilterProjetoId}
-          placeholder="Todos os projetos"
-          emptyLabel="Todos os projetos"
+        <DateRangeFilter
+          legend="Período do contrato"
+          hideLegend
+          value={filterPeriodo}
+          onChange={setFilterPeriodo}
+          className="sm:col-span-2"
         />
+      </FilterBar>
 
-        <div className="flex gap-2">
-          <input
-            type="date"
-            title="Data início (de)"
-            value={filterDataInicio}
-            onChange={e => setFilterDataInicio(e.target.value)}
-            className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 text-slate-700"
-          />
-          <input
-            type="date"
-            title="Data fim (até)"
-            value={filterDataFim}
-            onChange={e => setFilterDataFim(e.target.value)}
-            className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 text-slate-700"
-          />
-        </div>
-      </div>
+      <p role="status" className="sr-only">
+        {loading ? 'Carregando contratos...' : error ? '' : pluralize(total, 'contrato encontrado', 'contratos encontrados')}
+      </p>
 
-      {/* Table */}
-      <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
-        {loading ? (
-          <SkeletonTable rows={6} columns={6} className="border-0 rounded-none shadow-none" />
-        ) : error ? (
-          <div className="p-8 text-center text-sm text-red-500">{error}</div>
-        ) : items.length === 0 ? (
-          <div className="p-8 text-center text-sm text-muted-foreground">Nenhum contrato encontrado para os filtros aplicados.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-border bg-slate-50">
-                <tr>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Número</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Tipo</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Projeto</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Início</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Fim</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Status</th>
-                  {(perm.canUpdate || perm.canDelete) && (
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Ações</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {items.map(item => (
-                  <tr key={item.id} className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-mono text-xs font-medium text-foreground max-w-[160px] truncate" title={item.numero_contrato}>{item.numero_contrato}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full ${tipoBadgeClass(item.tipo)}`}>
-                        {item.tipo}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      <span className="font-mono text-xs">{item.projeto_codigo}</span>
-                      {item.projeto_nome && <span className="ml-1 text-foreground">{item.projeto_nome}</span>}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{item.data_inicio ? item.data_inicio.substring(0, 10) : '-'}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{item.data_fim ? item.data_fim.substring(0, 10) : '-'}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full ${statusBadgeClass(item.status)}`}>
-                        {item.status}
-                      </span>
-                    </td>
-                    {(perm.canRead || perm.canUpdate || perm.canDelete) && (
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          {perm.canRead && (
-                            <button
-                              type="button"
-                              title="Ver dossiê"
-                              onClick={() => navigate(`/contratos/${item.id}/dossie`)}
-                              className="p-1.5 text-muted-foreground hover:text-green-700 hover:bg-green-50 rounded-md transition"
-                            >
-                              <BookOpen className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {perm.canUpdate && (
-                            <button
-                              type="button"
-                              title="Editar"
-                              onClick={() => openEdit(item)}
-                              className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-md transition"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {perm.canDelete && (
-                            <button
-                              type="button"
-                              title="Cancelar"
-                              onClick={() => handleDelete(item)}
-                              className="p-1.5 text-muted-foreground hover:text-red-500 hover:bg-red-50 rounded-md transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {error ? (
+        <ErrorState
+          title="Não foi possível carregar contratos."
+          description={error}
+          onRetry={loadContratos}
+          retrying={loading}
+          className="rounded-xl border border-slate-200 bg-white"
+        />
+      ) : (
+        <DataTable
+          caption="Lista de contratos e aditivos"
+          tableKey="contratos"
+          toolbar={(
+            <ExportButton
+              url="/v1/contratos/export"
+              fileName="contratos.xlsx"
+              params={{ search: debouncedSearch || undefined, status: filterStatus || undefined, ...filtroDoTipo(filterTipo), projeto_id: filtroProjetoId || undefined, data_inicio: filterPeriodo.from || undefined, data_fim: filterPeriodo.to || undefined }}
+            />
+          )}
+          data={items}
+          columns={columns}
+          getRowId={c => String(c.id)}
+          loading={loading && items.length === 0}
+          busy={loading && items.length > 0}
+          emptyState={emptyState}
+          onRowClick={handleRowClick}
+        />
+      )}
 
-      {/* Pagination */}
-      <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} showGoTo className="mt-2" />
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        showGoTo
+        itemLabel={{ singular: 'contrato', plural: 'contratos' }}
+        aria-label="Paginação de contratos"
+      />
 
-      {/* Modal */}
-      <AppModal
-        open={modalOpen}
-        onClose={closeModal}
-        title={editingId ? 'Editar Contrato' : 'Novo Contrato / Aditivo'}
-        description="Preencha os dados do contrato"
+      <AppDrawer
+        open={drawerOpen}
+        onClose={closeDrawer}
+        title={editingId ? 'Editar contrato' : 'Novo contrato ou aditivo'}
+        description="Preencha os dados do contrato."
         size="lg"
+        isDirty={isDirty}
         footer={
           <>
-            <button type="button" onClick={closeModal}
-              className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition">
-              Cancelar
-            </button>
-            <button type="button" onClick={handleSave} disabled={saving}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary rounded-lg hover:bg-primary/90 shadow-sm transition disabled:opacity-60">
-              <Check className="w-3.5 h-3.5" />
-              {saving ? 'Salvando...' : 'Salvar'}
-            </button>
+            <DialogCancelButton />
+            <Button type="submit" form={FORM_ID} loading={isSubmitting} loadingText="Salvando...">
+              Salvar
+            </Button>
           </>
         }
       >
-        <div className="space-y-4">
-              {formError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-                  {formError}
-                </div>
-              )}
+        <Form form={form} onSubmit={onSubmit} id={FORM_ID} className="space-y-5">
+          <FormErrorSummary />
+          <FormRootError />
 
-              {/* Projeto */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Projeto *</label>
+          <FormField
+            name="projeto_id"
+            label="Projeto"
+            required
+            description={activeProject ? 'O Projeto ativo da sessão (não muda).' : undefined}
+          >
+            {f => (
+              <SearchableSelect
+                portal
+                ref={f.ref}
+                name={f.name}
+                value={f.value}
+                onChange={f.onChange}
+                onBlur={f.onBlur}
+                options={projetoOptionsFormulario}
+                disabled={!!activeProject}
+                placeholder="Selecione um projeto"
+                clearable={false}
+                noResultsText="Nenhum projeto encontrado"
+              />
+            )}
+          </FormField>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField name="numero_contrato" label="Número do contrato" required description="Até 50 caracteres; único no Projeto (maiúsculas e minúsculas contam como iguais).">
+              {f => <Input {...f} placeholder="Ex.: CTR-2026-001" />}
+            </FormField>
+
+            <FormField
+              name="tipo"
+              label="Tipo"
+              required
+              disabled={!!editando?.tipo_bloqueado}
+              description={editando?.tipo_bloqueado ? 'Travado: há ciclo, Vínculo de Cliente ou Aditivo ligado a este registro.' : undefined}
+            >
+              {f => <Select {...f} options={TIPO_OPTIONS} onChange={e => { f.onChange(e); if (e.target.value !== 'ADITIVO') form.setValue('contrato_pai_id', ''); }} />}
+            </FormField>
+          </div>
+
+          {tipoForm === 'ADITIVO' && (
+            <FormField
+              name="contrato_pai_id"
+              label="Contrato pai"
+              required
+              // O primeiro preenchimento do Aditivo antigo é livre; depois, travado com ligações.
+              disabled={!projetoForm || (!!editando?.tipo_bloqueado && !!editando?.contrato_pai_id)}
+              description={!projetoForm
+                ? 'Selecione o Projeto primeiro.'
+                : editando && !editando.contrato_pai_id
+                  ? 'Aditivo sem Contrato pai: ao informar, os ciclos que apontam para este Aditivo passam para o Contrato pai, com o Aditivo registrado no ciclo.'
+                  : editando?.tipo_bloqueado
+                    ? 'Travado: há ciclo, Vínculo de Cliente ou Aditivo ligado a este registro.'
+                    : 'O Contrato do mesmo Projeto a que o Aditivo pertence. Os ciclos ficam no Contrato pai; o Aditivo identifica a entrada.'}
+            >
+              {f => (
                 <SearchableSelect
-                  options={projetos.map(p => ({ value: String(p.id), label: `${p.codigo_projeto} — ${p.nome_projeto}` }))}
-                  value={form.projeto_id}
-                  onChange={v => setForm(f => ({ ...f, projeto_id: v }))}
-                  placeholder="Selecione um projeto"
-                  emptyLabel="Nenhum projeto encontrado"
+                  portal
+                  ref={f.ref}
+                  name={f.name}
+                  value={f.value}
+                  onChange={f.onChange}
+                  onBlur={f.onBlur}
+                  options={opcoesPai}
+                  loading={loadingOpcoesPai}
+                  placeholder="Selecione o Contrato pai"
+                  clearable={false}
+                  noResultsText="Nenhum Contrato do tipo Contrato neste Projeto."
                 />
-              </div>
+              )}
+            </FormField>
+          )}
 
-              {/* Número */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Número do Contrato *</label>
-                <input
-                  type="text"
-                  value={form.numero_contrato}
-                  onChange={e => setForm(f => ({ ...f, numero_contrato: e.target.value }))}
-                  placeholder="Ex: CTR-2026-001"
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-                />
-              </div>
+          <FormField name="descricao" label="Descrição" optional>
+            {f => <Textarea {...f} rows={3} className="resize-none" />}
+          </FormField>
 
-              {/* Tipo */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Tipo *</label>
-                <select
-                  value={form.tipo}
-                  onChange={e => setForm(f => ({ ...f, tipo: e.target.value }))}
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-                >
-                  {TIPOS.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField name="data_inicio" label="Data de início" optional>
+              {f => <Input {...f} type="date" />}
+            </FormField>
+            <FormField name="data_fim" label="Data de fim" optional>
+              {f => <Input {...f} type="date" />}
+            </FormField>
+          </div>
 
-              {/* Descrição */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Descrição</label>
-                <textarea
-                  value={form.descricao}
-                  onChange={e => setForm(f => ({ ...f, descricao: e.target.value }))}
-                  placeholder="Descrição do contrato (opcional)"
-                  rows={3}
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400 resize-none"
-                />
-              </div>
-
-              {/* Datas */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Data de Início</label>
-                  <input
-                    type="date"
-                    value={form.data_inicio}
-                    onChange={e => setForm(f => ({ ...f, data_inicio: e.target.value }))}
-                    className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Data de Fim</label>
-                  <input
-                    type="date"
-                    value={form.data_fim}
-                    onChange={e => setForm(f => ({ ...f, data_fim: e.target.value }))}
-                    className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-                  />
-                </div>
-              </div>
-
-              {/* Status */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Status</label>
-                <select
-                  value={form.status}
-                  onChange={e => setForm(f => ({ ...f, status: e.target.value }))}
-                  className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-                >
-                  {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </div>
-            </div>
-      </AppModal>
+          <FormField
+            name="status"
+            label="Status"
+            description="Ao passar a Encerrado ou Cancelado, os Vínculos de Cliente Ativos com o contrato são encerrados na mesma gravação."
+          >
+            {f => <Select {...f} options={STATUS_OPTIONS} />}
+          </FormField>
+        </Form>
+      </AppDrawer>
     </div>
   );
 };
-

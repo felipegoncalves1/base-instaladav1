@@ -8,9 +8,14 @@ const setupApiModule = async (refreshBehaviour: (endpoint: string, payload: any)
     {
       defaults: { baseURL: 'http://localhost:3000/api' },
       interceptors: {
-        request: { use: vi.fn() },
+        request: {
+          use: vi.fn((ok: any) => {
+            mainInstance.__request = ok;
+          }),
+        },
         response: {
-          use: vi.fn((_ok: any, err: any) => {
+          use: vi.fn((ok: any, err: any) => {
+            mainInstance.__responseOk = ok;
             mainInstance.__responseError = err;
           }),
         },
@@ -40,6 +45,8 @@ const setupApiModule = async (refreshBehaviour: (endpoint: string, payload: any)
     mainInstance,
     refreshInstance,
     responseErrorHandler: mainInstance.__responseError as (error: any) => Promise<any>,
+    responseOkHandler: mainInstance.__responseOk as (response: any) => any,
+    requestHandler: mainInstance.__request as (config: any) => any,
   };
 };
 
@@ -122,5 +129,56 @@ describe('api service refresh interceptor', () => {
     expect(error.response.data.errorCode).toBe('VALIDATION_ERROR');
     expect(error.response.data.requestId).toBe('req_123');
     expect(error.response.data.correlationId).toBe('corr_456');
+  });
+
+  it('não envia mais a empresa no cabeçalho: o contexto vem da sessão do servidor (CTX-02)', async () => {
+    localStorage.setItem('token', 'access');
+    localStorage.setItem('active_bu_id', '7');
+    const { requestHandler } = await setupApiModule(async () => ({ data: {} }));
+    const config = requestHandler({ headers: {} });
+    expect(config.headers.Authorization).toBe('Bearer access');
+    expect(config.headers['x-business-unit-id']).toBeUndefined();
+  });
+
+  it('409 context_invalidated e o cabeçalho x-context-notice viram o aviso do contexto, sem renovar a sessão', async () => {
+    const { responseErrorHandler, responseOkHandler, refreshInstance } = await setupApiModule(async () => ({ data: {} }));
+    const avisos: any[] = [];
+    const ouvir = (e: Event) => avisos.push((e as CustomEvent).detail);
+    window.addEventListener('techub:context-notice', ouvir);
+    try {
+      const erro: any = {
+        response: {
+          status: 409,
+          data: {
+            success: false,
+            error: { code: 'context_invalidated', message: 'O Projeto selecionado deixou de estar disponível para você. O contexto passou para todos os Projetos.', details: [{ code: 'context_invalidated', target: 'projeto' }] },
+          },
+        },
+        config: { url: '/v1/contratos', headers: {} },
+      };
+      await expect(responseErrorHandler(erro)).rejects.toBe(erro);
+      responseOkHandler({ status: 200, headers: { 'x-context-notice': encodeURIComponent('A empresa passou a Inativa: somente consulta.'), 'x-context-notice-code': 'context_read_only:empresa' } });
+    } finally {
+      window.removeEventListener('techub:context-notice', ouvir);
+    }
+    expect(avisos).toEqual([
+      { code: 'context_invalidated', target: 'projeto', message: 'O Projeto selecionado deixou de estar disponível para você. O contexto passou para todos os Projetos.' },
+      { code: 'context_read_only', target: 'empresa', message: 'A empresa passou a Inativa: somente consulta.' },
+    ]);
+    expect(refreshInstance.post).not.toHaveBeenCalled();
+  });
+
+  it('401 NO_COMPANY_AVAILABLE encerra a sessão sem tentar renovar e leva a mensagem ao login (CTX-01)', async () => {
+    localStorage.setItem('token', 'access-old');
+    localStorage.setItem('refresh_token', 'refresh-old');
+    const { responseErrorHandler, refreshInstance } = await setupApiModule(async () => ({ data: {} }));
+    const erro: any = {
+      response: { status: 401, data: { success: false, error: { code: 'NO_COMPANY_AVAILABLE', message: 'Não há empresa disponível para você. Entre em contato com o administrador.', details: [] } } },
+      config: { url: '/auth/me', headers: {} },
+    };
+    await expect(responseErrorHandler(erro)).rejects.toBe(erro);
+    expect(refreshInstance.post).not.toHaveBeenCalled();
+    expect(localStorage.getItem('token')).toBeNull();
+    expect(sessionStorage.getItem('session_expired_reason')).toBe('Não há empresa disponível para você. Entre em contato com o administrador.');
   });
 });

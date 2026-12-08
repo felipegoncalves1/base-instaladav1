@@ -1,22 +1,32 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useId, useState } from 'react';
 import {
-  Webhook, RefreshCw, Plus, Edit2, Trash2, ToggleLeft, ToggleRight,
-  Eye, RotateCcw, XCircle, CheckCircle, AlertTriangle, Activity,
-  ChevronDown, ChevronRight, Clock, Search,
+  Webhook, RefreshCw, Plus, Pencil, Trash2, CircleOff, Power,
+  Eye, RotateCcw, Ban, CheckCircle, AlertTriangle, Activity,
+  ChevronDown, ChevronRight, Clock, Search, Send, ShieldOff,
 } from 'lucide-react';
-import { Pagination } from '../components/ui/Pagination';
+import { z } from 'zod';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonTable } from '../components/ui/SkeletonTable';
 import { AppDrawer } from '../components/AppDrawer';
-import { Toast } from '../components/ui/Toast';
-import type { ToastType } from '../components/ui/Toast';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { KeyValueEditor } from '../components/ui/KeyValueEditor';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { SearchableMultiSelect } from '../components/SearchableMultiSelect';
+import {
+  Badge, Button, DataTable, DateRangeFilter, DialogCancelButton, EmptyState, Field, FilterBar, Form, FormErrorSummary, FormField,
+  IconButton, Input, PageHeader, Pagination, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, notify, useZodForm,
+} from '../components/ui';
+import type { DataTableColumn } from '../components/ui';
 import { formatSanitizedJson } from '../utils/security';
+import { formatDateTimeSeconds, formatNumber, pluralize } from '../utils/format';
+import { statusLabel, statusOptions } from '../utils/statusRegistry';
+import { matchesSearch } from '../utils/search';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { cn } from '../lib/utils';
 import {
   webhookService,
   type WebhookSubscription,
+  type WebhookDelivery,
   type WebhookDeliveryDetail,
   type WebhookHealth,
   type CreateSubscriptionPayload,
@@ -38,38 +48,25 @@ function useWebhookPermissions() {
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
-function fmtDt(iso: string | null | undefined) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString('pt-BR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
-}
-
-function deliveryStatusColor(s: string) {
-  if (s === 'DELIVERED')       return 'bg-green-100 text-green-700';
-  if (s === 'PENDING')         return 'bg-blue-100 text-blue-700';
-  if (s === 'IN_FLIGHT')       return 'bg-indigo-100 text-indigo-700';
-  if (s === 'RETRY_SCHEDULED') return 'bg-yellow-100 text-yellow-700';
-  if (s === 'FAILED')          return 'bg-red-100 text-red-700';
-  if (s === 'DEAD_LETTER')     return 'bg-orange-100 text-orange-700';
-  if (s === 'CANCELED')        return 'bg-slate-100 text-slate-500';
-  return 'bg-slate-100 text-slate-600';
-}
 
 const DELIVERY_STATUSES = ['PENDING', 'IN_FLIGHT', 'DELIVERED', 'FAILED', 'RETRY_SCHEDULED', 'DEAD_LETTER', 'CANCELED'];
+const DELIVERY_STATUS_OPTIONS = statusOptions('entregaWebhook', DELIVERY_STATUSES);
 
-// Mirrors backend/src/types/CicloStatus.ts (CICLO_STATUS_LABELS) — status_filter
+// Os status do ciclo da máquina de estados do .NET (backend-dotnet/src/Techub.BaseInstalada.Domain/Ciclos/CicloStateMachine.cs) — status_filter
 // only ever compares against ciclo status values, so this is the closed set.
-const CICLO_STATUS_OPTIONS = [
-  { value: 'PENDENTE',              label: 'Pendente' },
-  { value: 'EM_IMPLANTACAO',        label: 'Em implantação' },
-  { value: 'ATIVO',                 label: 'Ativo' },
-  { value: 'EM_PROCESSO_DEVOLUCAO', label: 'Em processo de devolução' },
-  { value: 'DEVOLVIDO',             label: 'Devolvido' },
-  { value: 'CANCELADO',             label: 'Cancelado' },
-  { value: 'ENCERRADO',             label: 'Encerrado' },
+const CICLO_STATUS_OPTIONS = statusOptions('ciclo', [
+  'PENDENTE', 'EM_IMPLANTACAO', 'ATIVO', 'EM_PROCESSO_DEVOLUCAO', 'DEVOLVIDO', 'CANCELADO', 'ENCERRADO',
+]);
+
+const ACTIVE_OPTIONS = [
+  { value: 'true', label: 'Ativo' },
+  { value: 'false', label: 'Inativo' },
 ];
+
+const cardClass = 'rounded-xl border border-slate-200 bg-white shadow-sm';
+const codeBlockClass = 'overflow-auto rounded-lg bg-ink p-3 font-mono text-xs leading-relaxed text-ink-foreground';
+
+type TabKey = 'subscriptions' | 'deliveries' | 'health';
 
 // ─── Retry Strategy editor (delays in seconds + jitter %, instead of raw JSON) ──
 
@@ -100,6 +97,7 @@ interface RetryStrategyEditorProps {
 
 const RetryStrategyEditor: React.FC<RetryStrategyEditorProps> = ({ value, onChange }) => {
   const [state, setState] = useState(() => parseRetryStrategy(value));
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   const emit = (next: { delaysSec: number[]; jitterPercent: number | '' }) => {
     setState(next);
@@ -125,65 +123,137 @@ const RetryStrategyEditor: React.FC<RetryStrategyEditorProps> = ({ value, onChan
     <div className="space-y-3">
       <div className="space-y-2">
         {state.delaysSec.length === 0 && (
-          <p className="text-[10px] text-muted-foreground italic">
-            Padrão do sistema: imediato, 1min, 5min, 15min, 1h — sem variação aleatória.
+          <p className="text-xs text-slate-600">
+            Padrão do sistema: imediato, 1 min, 5 min, 15 min e 1 h, sem variação aleatória.
           </p>
         )}
-        {state.delaysSec.map((seconds, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <span className="text-[11px] font-semibold text-muted-foreground w-20 flex-shrink-0">Tentativa {i + 1}</span>
-            <input
-              type="number" min={0} max={86400} value={seconds}
-              onChange={(e) => updateAttempt(i, parseInt(e.target.value, 10) || 0)}
-              className="w-28 text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary"
-            />
-            <span className="text-[11px] text-muted-foreground">segundos de espera</span>
-            <button type="button" onClick={() => removeAttempt(i)} title="Remover tentativa"
-              className="p-2 text-muted-foreground hover:text-danger hover:bg-red-50 rounded-lg transition ml-auto flex-shrink-0">
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ))}
-        <button type="button" onClick={addAttempt}
-          className="flex items-center gap-1.5 text-[11px] font-semibold text-primary hover:text-primary/80">
-          <Plus className="w-3.5 h-3.5" /> Adicionar tentativa
-        </button>
+        {state.delaysSec.map((seconds, i) => {
+          const inputId = `tentativa-${uid}-${i}`;
+          return (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <label htmlFor={inputId} className="w-24 flex-shrink-0 text-sm font-medium text-slate-700">Tentativa {i + 1}</label>
+              <Input
+                id={inputId}
+                type="number" min={0} max={86400} value={seconds}
+                onChange={(e) => updateAttempt(i, parseInt(e.target.value, 10) || 0)}
+                aria-describedby={`${inputId}-unidade`}
+                size="sm"
+                className="w-28"
+              />
+              <span id={`${inputId}-unidade`} className="text-sm text-slate-600">segundos de espera</span>
+              <IconButton
+                label={`Remover tentativa ${i + 1}`}
+                icon={<Trash2 />}
+                size="md"
+                className="ml-auto"
+                onClick={() => removeAttempt(i)}
+              />
+            </div>
+          );
+        })}
+        <Button variant="link" size="sm" leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={addAttempt}>
+          Adicionar tentativa
+        </Button>
       </div>
-      <div className="flex items-center gap-2 pt-1 border-t border-border/60">
-        <label className="text-[11px] font-semibold text-foreground w-20 flex-shrink-0">Jitter</label>
-        <input
+      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3">
+        <label htmlFor={`jitter-${uid}`} className="w-24 flex-shrink-0 text-sm font-medium text-slate-700">Variação (%)</label>
+        <Input
+          id={`jitter-${uid}`}
           type="number" min={0} max={100} value={state.jitterPercent}
           onChange={(e) => emit({ ...state, jitterPercent: e.target.value === '' ? '' : parseInt(e.target.value, 10) || 0 })}
           placeholder="0"
-          className="w-28 text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary"
+          aria-describedby={`jitter-${uid}-ajuda`}
+          size="sm"
+          className="w-28"
         />
-        <span className="text-[11px] text-muted-foreground">% de variação aleatória (evita que várias entregas tentem no mesmo instante — recomendado: 20)</span>
+        <span id={`jitter-${uid}-ajuda`} className="min-w-0 flex-1 text-xs text-slate-600">
+          Variação aleatória (jitter) que evita várias entregas tentarem no mesmo instante. Recomendado: 20.
+        </span>
       </div>
     </div>
   );
 };
 
-// ─── Empty form state ──────────────────────────────────────────────────────────
-const emptyForm = (): CreateSubscriptionPayload => ({
-  name: '', description: '', eventType: '', targetUrl: '',
-  httpMethod: 'POST', headersJson: '', secret: '', signatureAlgorithm: 'hmac-sha256',
+// ─── Formulário do webhook (react-hook-form + zod, UX-015) ─────────────────────
+
+const isValidJson = (v: string) => {
+  if (!v || !v.trim()) return true;
+  try { JSON.parse(v); return true; } catch { return false; }
+};
+
+const webhookSchema = z.object({
+  mode: z.enum(['create', 'edit']),
+  name: z.string().refine(v => v.trim().length > 0, 'Nome é obrigatório.'),
+  description: z.string(),
+  eventTypes: z.array(z.string()),
+  eventType: z.string(),
+  httpMethod: z.string(),
+  targetUrl: z.string(),
+  secret: z.string(),
+  timeoutMs: z.number(),
+  maxRetries: z.number(),
+  headersJson: z.string().refine(isValidJson, 'Cabeçalhos em formato JSON inválido.'),
+  retryStrategyJson: z.string().refine(isValidJson, 'Estratégia de tentativas em formato JSON inválido.'),
+  statusFilter: z.string(),
+  filterJson: z.string().refine(isValidJson, 'Filtro avançado (JSON) inválido.'),
+  isActive: z.boolean(),
+}).superRefine((v, ctx) => {
+  if (v.mode === 'create' && v.eventTypes.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['eventTypes'], message: 'Selecione ao menos um tipo de evento.' });
+  }
+  if (v.mode === 'edit' && !v.eventType.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['eventType'], message: 'Tipo de evento é obrigatório.' });
+  }
+  if (!v.targetUrl.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['targetUrl'], message: 'URL de destino é obrigatória.' });
+  } else if (!/^https?:\/\//i.test(v.targetUrl)) {
+    ctx.addIssue({ code: 'custom', path: ['targetUrl'], message: 'A URL deve começar com http:// ou https://.' });
+  }
+  if (v.mode === 'create' && !v.secret.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['secret'], message: 'O segredo é obrigatório na criação.' });
+  }
+});
+
+type WebhookFormValues = z.input<typeof webhookSchema>;
+
+const emptyFormValues = (): WebhookFormValues => ({
+  mode: 'create',
+  name: '', description: '', eventTypes: [], eventType: '', targetUrl: '',
+  httpMethod: 'POST', headersJson: '', secret: '',
   isActive: true, timeoutMs: 10000, maxRetries: 3, retryStrategyJson: '',
   statusFilter: '', filterJson: '',
 });
+
+/** Grupo de campos compostos (legenda + ajuda + erro), para editores com vários controles. */
+const FieldGroup: React.FC<{ legend: string; optional?: boolean; description?: React.ReactNode; error?: string; children: React.ReactNode }> = ({
+  legend, optional, description, error, children,
+}) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  return (
+    <fieldset className="min-w-0 space-y-1.5" aria-describedby={[description ? `${uid}-ajuda` : '', error ? `${uid}-erro` : ''].filter(Boolean).join(' ') || undefined}>
+      <legend className="mb-1.5 text-sm font-medium text-slate-700">
+        {legend} {optional && <span className="text-xs font-normal text-slate-600">(opcional)</span>}
+      </legend>
+      {children}
+      {description && <p id={`${uid}-ajuda`} className="text-xs text-slate-600">{description}</p>}
+      {error && <p id={`${uid}-erro`} className="text-xs font-medium text-danger-fg">{error}</p>}
+    </fieldset>
+  );
+};
+
+const DetailItem: React.FC<{ label: string; children: React.ReactNode; mono?: boolean }> = ({ label, children, mono }) => (
+  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+    <dt className="text-xs font-medium text-slate-600">{label}</dt>
+    <dd className={cn('mt-0.5 break-words text-sm font-medium text-slate-900', mono && 'font-mono')}>{children}</dd>
+  </div>
+);
 
 // ─── Component ────────────────────────────────────────────────────────────────
 export const WebhooksEventos: React.FC = () => {
   const { activeBU } = useAuth();
   const { canRead, canCreate, canUpdate, canDelete } = useWebhookPermissions();
 
-  const [toasts, setToasts] = useState<ToastType[]>([]);
-  const showToast = (type: 'success' | 'error' | 'info', message: string) => {
-    const id = Date.now().toString();
-    setToasts(prev => [...prev, { id, type, message }]);
-  };
-  const removeToast = (id: string) => setToasts(prev => prev.filter(t => t.id !== id));
-
-  const [activeTab, setActiveTab] = useState<'subscriptions' | 'deliveries' | 'health'>('subscriptions');
+  const [activeTab, setActiveTab] = useState<TabKey>('subscriptions');
   const buId = activeBU?.business_unit_id;
 
   // ── Subscriptions state ──────────────────────────────────────────────────────
@@ -194,51 +264,57 @@ export const WebhooksEventos: React.FC = () => {
   const [subFilterName, setSubFilterName] = useState('');
   const [subFilterType, setSubFilterType] = useState('');
   const [subFilterActive, setSubFilterActive] = useState('');
+  const debouncedSubName = useDebouncedValue(subFilterName);
 
   // Subscription form
   const [formOpen, setFormOpen]       = useState(false);
   const [formMode, setFormMode]       = useState<'create' | 'edit'>('create');
   const [editingId, setEditingId]     = useState<number | null>(null);
-  const [form, setForm]               = useState<CreateSubscriptionPayload>(emptyForm());
+  const [formSession, setFormSession] = useState(0);
+  const form = useZodForm(webhookSchema, { defaultValues: emptyFormValues() });
   // On create, several event types can share the exact same subscription config
   // (target, secret, filters...) — one row gets created per selected type.
   // Editing is always a single existing event_type (immutable after creation).
-  const [createEventTypes, setCreateEventTypes] = useState<string[]>([]);
+  const createEventTypes = form.watch('eventTypes') ?? [];
+  const editEventType = form.watch('eventType') ?? '';
+  const statusFilter = form.watch('statusFilter') ?? '';
   const [formSaving, setFormSaving]   = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [confirmDelName, setConfirmDelName]   = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<{ id: number; name: string } | null>(null);
 
   // ── Deliveries state ─────────────────────────────────────────────────────────
-  const [delivs, setDelivs]               = useState<any[]>([]);
+  const [delivs, setDelivs]               = useState<WebhookDelivery[]>([]);
   const [delivsTotal, setDelivsTotal]     = useState(0);
   const [delivsPage, setDelivsPage]       = useState(1);
   const [delivsLoading, setDelivsLoading] = useState(false);
   const [dFilterStatus, setDFilterStatus] = useState('');
-  const [dFilterType, setDFilterType]     = useState('');
+  // Busca única das entregas (no servidor): tipo do evento, ID do evento e nome do webhook.
+  const [dSearch, setDSearch]             = useState('');
   const [dFilterSubId, setDFilterSubId]   = useState('');
   const [dFilterFrom, setDFilterFrom]     = useState('');
   const [dFilterTo, setDFilterTo]         = useState('');
-  const [dFilterEventId, setDFilterEventId] = useState('');
+  const debouncedDSearch = useDebouncedValue(dSearch.trim());
+  const debouncedDSubId = useDebouncedValue(dFilterSubId);
 
   // Delivery detail drawer
   const [delivDetail, setDelivDetail]       = useState<WebhookDeliveryDetail | null>(null);
   const [delivDetailOpen, setDelivDetailOpen] = useState(false);
   const [delivDetailLoading, setDelivDetailLoading] = useState(false);
   const [expandedAttempts, setExpandedAttempts] = useState<Set<number>>(new Set());
+  const [confirmRetryId, setConfirmRetryId] = useState<number | null>(null);
+  const [confirmCancelId, setConfirmCancelId] = useState<number | null>(null);
 
   // ── Health state ─────────────────────────────────────────────────────────────
   const [health, setHealth]           = useState<WebhookHealth | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
 
-  // ── Event catalog (drives the "Tipo de Evento" pickers) ─────────────────────
+  // ── Event catalog (drives the "Tipo de evento" pickers) ─────────────────────
   const [eventCatalog, setEventCatalog] = useState<EventCatalogEntry[]>([]);
 
   useEffect(() => {
     if (!canRead) return;
     webhookService.getEventCatalog()
       .then(res => setEventCatalog(res.data?.data ?? []))
-      .catch(() => showToast('error', 'Não foi possível carregar o catálogo de tipos de evento.'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+      .catch(() => notify.error('Não foi possível carregar o catálogo de tipos de evento.'));
   }, [canRead]);
 
   const PAGE_SIZE = 20;
@@ -255,17 +331,17 @@ export const WebhooksEventos: React.FC = () => {
       });
       const d = res.data?.data;
       const all: WebhookSubscription[] = d?.data ?? [];
-      const filtered = subFilterName
-        ? all.filter(s => s.name.toLowerCase().includes(subFilterName.toLowerCase()))
+      const filtered = debouncedSubName
+        ? all.filter(s => matchesSearch(s.name, debouncedSubName))
         : all;
       setSubs(filtered);
-      setSubsTotal(subFilterName ? filtered.length : (d?.total ?? 0));
-    } catch { showToast('error', 'Erro ao carregar webhooks.'); }
+      setSubsTotal(debouncedSubName ? filtered.length : (d?.total ?? 0));
+    } catch { notify.error('Erro ao carregar webhooks.'); }
     finally { setSubsLoading(false); }
-  }, [buId, canRead, subsPage, subFilterType, subFilterActive, subFilterName]);
+  }, [buId, canRead, subsPage, subFilterType, subFilterActive, debouncedSubName]);
 
   useEffect(() => { if (activeTab === 'subscriptions') loadSubs(); }, [loadSubs, activeTab]);
-  useEffect(() => { setSubsPage(1); }, [subFilterName, subFilterType, subFilterActive, buId]);
+  useEffect(() => { setSubsPage(1); }, [debouncedSubName, subFilterType, subFilterActive, buId]);
 
   // ── Load deliveries ──────────────────────────────────────────────────────────
   const loadDelivs = useCallback(async () => {
@@ -274,25 +350,21 @@ export const WebhooksEventos: React.FC = () => {
     try {
       const res = await webhookService.listDeliveries({
         page: delivsPage, pageSize: PAGE_SIZE,
-        status:         dFilterStatus  || undefined,
-        eventType:      dFilterType    || undefined,
-        subscriptionId: dFilterSubId   ? parseInt(dFilterSubId, 10) : undefined,
-        createdAtFrom:  dFilterFrom    || undefined,
-        createdAtTo:    dFilterTo      || undefined,
+        status:         dFilterStatus    || undefined,
+        search:         debouncedDSearch || undefined,
+        subscriptionId: debouncedDSubId ? parseInt(debouncedDSubId, 10) : undefined,
+        createdAtFrom:  dFilterFrom      || undefined,
+        createdAtTo:    dFilterTo        || undefined,
       });
       const d = res.data?.data;
-      const all = d?.data ?? [];
-      const filtered = dFilterEventId
-        ? all.filter((x: any) => x.event_id?.includes(dFilterEventId))
-        : all;
-      setDelivs(filtered);
-      setDelivsTotal(dFilterEventId ? filtered.length : (d?.total ?? 0));
-    } catch { showToast('error', 'Erro ao carregar entregas.'); }
+      setDelivs((d?.data ?? []) as WebhookDelivery[]);
+      setDelivsTotal(d?.total ?? 0);
+    } catch { notify.error('Erro ao carregar entregas.'); }
     finally { setDelivsLoading(false); }
-  }, [buId, canRead, delivsPage, dFilterStatus, dFilterType, dFilterSubId, dFilterFrom, dFilterTo, dFilterEventId]);
+  }, [buId, canRead, delivsPage, dFilterStatus, debouncedDSearch, debouncedDSubId, dFilterFrom, dFilterTo]);
 
   useEffect(() => { if (activeTab === 'deliveries') loadDelivs(); }, [loadDelivs, activeTab]);
-  useEffect(() => { setDelivsPage(1); }, [dFilterStatus, dFilterType, dFilterSubId, dFilterFrom, dFilterTo, dFilterEventId, buId]);
+  useEffect(() => { setDelivsPage(1); }, [dFilterStatus, debouncedDSearch, debouncedDSubId, dFilterFrom, dFilterTo, buId]);
 
   // ── Load health ──────────────────────────────────────────────────────────────
   const loadHealth = useCallback(async () => {
@@ -301,7 +373,7 @@ export const WebhooksEventos: React.FC = () => {
     try {
       const res = await webhookService.getHealth();
       setHealth(res.data?.data ?? null);
-    } catch { showToast('error', 'Erro ao carregar health.'); }
+    } catch { notify.error('Erro ao carregar a saúde do envio.'); }
     finally { setHealthLoading(false); }
   }, [buId, canRead]);
 
@@ -314,126 +386,117 @@ export const WebhooksEventos: React.FC = () => {
     try {
       const res = await webhookService.getDelivery(id);
       setDelivDetail(res.data?.data ?? null);
-    } catch { showToast('error', 'Erro ao carregar detalhe.'); }
+    } catch { notify.error('Erro ao carregar o detalhe da entrega.'); }
     finally { setDelivDetailLoading(false); }
   };
 
   const toggleAttempt = (id: number) => {
     setExpandedAttempts(prev => {
       const s = new Set(prev);
-      s.has(id) ? s.delete(id) : s.add(id);
+      if (s.has(id)) s.delete(id); else s.add(id);
       return s;
     });
   };
 
-  // ── Retry / Cancel delivery ──────────────────────────────────────────────────
+  // ── Retry / Cancel delivery (confirmados pelo ConfirmDialog, UX-018) ─────────
   const handleRetry = async (id: number) => {
-    if (!window.confirm('Reprocessar esta entrega (mover para PENDING)?')) return;
     try {
       await webhookService.retryDelivery(id);
-      showToast('success', 'Entrega reprocessada. O worker enviará em breve.');
+      notify.success('Entrega reprocessada. O envio ocorrerá em instantes.');
       loadDelivs();
       if (delivDetail?.id === id) openDelivDetail(id);
     } catch (err: any) {
-      showToast('error', err.response?.data?.error ?? 'Erro ao reprocessar.');
+      notify.error(err.response?.data?.error ?? 'Erro ao reprocessar a entrega.');
+    } finally {
+      setConfirmRetryId(null);
     }
   };
 
   const handleCancel = async (id: number) => {
-    if (!window.confirm('Cancelar esta entrega?')) return;
     try {
       await webhookService.cancelDelivery(id);
-      showToast('success', 'Entrega cancelada.');
+      notify.success('Entrega cancelada.');
       loadDelivs();
       if (delivDetail?.id === id) openDelivDetail(id);
     } catch (err: any) {
-      showToast('error', err.response?.data?.error ?? 'Erro ao cancelar.');
+      notify.error(err.response?.data?.error ?? 'Erro ao cancelar a entrega.');
+    } finally {
+      setConfirmCancelId(null);
     }
   };
 
   // ── Subscription CRUD ────────────────────────────────────────────────────────
   const openCreate = () => {
-    setForm(emptyForm()); setCreateEventTypes([]); setFormMode('create'); setEditingId(null); setFormOpen(true);
+    form.reset(emptyFormValues());
+    setFormMode('create'); setEditingId(null); setFormSession(s => s + 1); setFormOpen(true);
   };
 
   const openEdit = (sub: WebhookSubscription) => {
-    setForm({
+    form.reset({
+      mode: 'edit',
       name: sub.name, description: sub.description ?? '',
-      eventType: sub.event_type, targetUrl: sub.target_url,
+      eventTypes: [], eventType: sub.event_type, targetUrl: sub.target_url,
       httpMethod: sub.http_method, headersJson: sub.headers_json ?? '',
-      secret: '', signatureAlgorithm: sub.signature_algorithm,
+      secret: '',
       isActive: sub.is_active, timeoutMs: sub.timeout_ms,
       maxRetries: sub.max_retries, retryStrategyJson: sub.retry_strategy_json ?? '',
       statusFilter: sub.status_filter ?? '', filterJson: sub.filter_json ?? '',
     });
-    setFormMode('edit'); setEditingId(sub.id); setFormOpen(true);
+    setFormMode('edit'); setEditingId(sub.id); setFormSession(s => s + 1); setFormOpen(true);
   };
 
   // The event type(s) currently relevant to the open form — used to decide
   // whether the ciclo status-filter section applies (create can target several).
-  const activeFormEventTypes = formMode === 'create' ? createEventTypes : (form.eventType ? [form.eventType] : []);
+  const activeFormEventTypes = formMode === 'create' ? createEventTypes : (editEventType ? [editEventType] : []);
+  const showStatusFilter = activeFormEventTypes.some(t => t.startsWith('ciclo.'));
 
   useEffect(() => {
-    if (formMode === 'create' && form.statusFilter && !createEventTypes.some(t => t.startsWith('ciclo.'))) {
-      setForm(f => ({ ...f, statusFilter: '' }));
+    if (formMode === 'create' && statusFilter && !createEventTypes.some(t => t.startsWith('ciclo.'))) {
+      form.setValue('statusFilter', '', { shouldDirty: true });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [createEventTypes, formMode]);
 
-  const validateForm = (): string | null => {
-    if (!form.name.trim())      return 'Nome é obrigatório.';
-    if (formMode === 'create' && createEventTypes.length === 0) return 'Selecione ao menos um tipo de evento.';
-    if (formMode === 'edit' && !form.eventType.trim()) return 'Tipo de evento é obrigatório.';
-    if (!form.targetUrl.trim()) return 'URL de destino é obrigatória.';
-    if (!/^https?:\/\//i.test(form.targetUrl)) return 'URL deve começar com http:// ou https://';
-    if (formMode === 'create' && !form.secret.trim()) return 'Secret é obrigatório na criação.';
-    if (form.headersJson && form.headersJson.trim()) {
-      try { JSON.parse(form.headersJson); } catch { return 'Headers JSON inválido.'; }
-    }
-    if (form.retryStrategyJson && form.retryStrategyJson.trim()) {
-      try { JSON.parse(form.retryStrategyJson); } catch { return 'Retry Strategy JSON inválido.'; }
-    }
-    if (form.filterJson && form.filterJson.trim()) {
-      try { JSON.parse(form.filterJson); } catch { return 'Filtro Avançado (JSON) inválido.'; }
-    }
-    return null;
-  };
-
-  const handleSaveSub = async () => {
-    const err = validateForm();
-    if (err) { showToast('error', err); return; }
+  const handleSaveSub = async (values: WebhookFormValues) => {
     setFormSaving(true);
     try {
       if (formMode === 'create') {
+        const base: Omit<CreateSubscriptionPayload, 'eventType'> = {
+          name: values.name, description: values.description, targetUrl: values.targetUrl,
+          httpMethod: values.httpMethod, headersJson: values.headersJson, secret: values.secret,
+          signatureAlgorithm: 'hmac-sha256', isActive: values.isActive, timeoutMs: values.timeoutMs,
+          maxRetries: values.maxRetries, retryStrategyJson: values.retryStrategyJson,
+          statusFilter: values.statusFilter, filterJson: values.filterJson,
+        };
         const results = await Promise.allSettled(
-          createEventTypes.map(eventType => webhookService.createSubscription({ ...form, eventType })),
+          values.eventTypes.map(eventType => webhookService.createSubscription({ ...base, eventType })),
         );
         const okCount = results.filter(r => r.status === 'fulfilled').length;
-        const failed = createEventTypes.filter((_, i) => results[i].status === 'rejected');
+        const failed = values.eventTypes.filter((_, i) => results[i].status === 'rejected');
         if (failed.length === 0) {
-          showToast('success', `${okCount} webhook${okCount !== 1 ? 's' : ''} criado${okCount !== 1 ? 's' : ''} com sucesso.`);
+          notify.success(`${pluralize(okCount, 'webhook criado', 'webhooks criados')} com sucesso.`);
         } else if (okCount === 0) {
-          showToast('error', `Falha ao criar todos os webhooks (${failed.join(', ')}).`);
+          notify.error(`Falha ao criar todos os webhooks (${failed.join(', ')}).`);
         } else {
-          showToast('error', `${okCount} criado(s), mas falhou para: ${failed.join(', ')}.`);
+          notify.error(`${okCount} criado(s), mas falhou para: ${failed.join(', ')}.`);
         }
       } else if (editingId !== null) {
         const payload: UpdateSubscriptionPayload = {
-          name: form.name, description: form.description,
-          targetUrl: form.targetUrl, httpMethod: form.httpMethod,
-          headersJson: form.headersJson || null,
-          isActive: form.isActive, timeoutMs: form.timeoutMs, maxRetries: form.maxRetries,
-          retryStrategyJson: form.retryStrategyJson || null,
-          statusFilter: form.statusFilter || null, filterJson: form.filterJson || null,
+          name: values.name, description: values.description,
+          targetUrl: values.targetUrl, httpMethod: values.httpMethod,
+          headersJson: values.headersJson || null,
+          isActive: values.isActive, timeoutMs: values.timeoutMs, maxRetries: values.maxRetries,
+          retryStrategyJson: values.retryStrategyJson || null,
+          statusFilter: values.statusFilter || null, filterJson: values.filterJson || null,
         };
-        if (form.secret?.trim()) payload.secret = form.secret;
+        if (values.secret?.trim()) payload.secret = values.secret;
         await webhookService.updateSubscription(editingId, payload);
-        showToast('success', 'Webhook atualizado.');
+        notify.success('Webhook atualizado.');
       }
       setFormOpen(false);
       loadSubs();
     } catch (err: any) {
-      showToast('error', err.response?.data?.error ?? 'Erro ao salvar webhook.');
+      notify.error(err.response?.data?.error ?? 'Erro ao salvar webhook.');
     } finally { setFormSaving(false); }
   };
 
@@ -441,706 +504,704 @@ export const WebhooksEventos: React.FC = () => {
     if (!canUpdate) return;
     try {
       await webhookService.toggleSubscription(sub.id);
-      showToast('success', sub.is_active ? 'Webhook inativado.' : 'Webhook ativado.');
+      notify.success(sub.is_active ? 'Webhook inativado.' : 'Webhook ativado.');
       loadSubs();
-    } catch { showToast('error', 'Erro ao alterar status.'); }
-  };
-
-  const askDelete = (sub: WebhookSubscription) => {
-    setConfirmDeleteId(sub.id); setConfirmDelName(sub.name);
+    } catch { notify.error('Erro ao alterar a situação do webhook.'); }
   };
 
   const handleDelete = async () => {
-    if (!confirmDeleteId) return;
+    if (!confirmDelete) return;
     try {
-      await webhookService.deleteSubscription(confirmDeleteId);
-      showToast('success', 'Webhook excluído.');
-      setConfirmDeleteId(null);
+      await webhookService.deleteSubscription(confirmDelete.id);
+      notify.success('Webhook excluído.');
+      setConfirmDelete(null);
       loadSubs();
-    } catch { showToast('error', 'Erro ao excluir webhook.'); }
+    } catch { notify.error('Erro ao excluir webhook.'); }
+  };
+
+  const refreshActiveTab = () => {
+    if (activeTab === 'subscriptions') loadSubs();
+    else if (activeTab === 'deliveries') loadDelivs();
+    else loadHealth();
   };
 
   // ── Access guard ─────────────────────────────────────────────────────────────
   if (!canRead) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 bg-white rounded-xl border border-border">
-        <Webhook className="w-10 h-10 text-muted-foreground/40 mb-3" />
-        <p className="text-sm font-semibold">Acesso negado</p>
-        <p className="text-xs text-muted-foreground mt-1">
-          Permissão <strong>webhook_events.read</strong> necessária.
-        </p>
+      <div className="space-y-5">
+        <PageHeader title="Webhooks de Eventos" />
+        <div className={cardClass}>
+          <EmptyState
+            icon={<ShieldOff className="h-6 w-6" />}
+            title="Acesso negado"
+            description="Seu perfil não tem permissão para ver os webhooks de eventos. Solicite ao administrador."
+          />
+        </div>
       </div>
     );
   }
 
   const subsTotalPages = Math.max(1, Math.ceil(subsTotal / PAGE_SIZE));
   const delivsTotalPages = Math.max(1, Math.ceil(delivsTotal / PAGE_SIZE));
+  const hasSubFilters = !!(subFilterName || subFilterType || subFilterActive);
+  // Entregas — "Mais filtros": Webhook (ID) e o período (a busca e o Status ficam à vista).
+  const delivMoreCount = [dFilterSubId, dFilterFrom || dFilterTo].filter(Boolean).length;
+  const hasDelivFilters = !!(dSearch.trim() || dFilterStatus || delivMoreCount > 0);
+  const clearSubFilters = () => { setSubFilterName(''); setSubFilterType(''); setSubFilterActive(''); };
+  const clearDelivFilters = () => {
+    setDFilterStatus(''); setDSearch(''); setDFilterSubId(''); setDFilterFrom(''); setDFilterTo('');
+  };
+  const isRefreshing = subsLoading || delivsLoading || healthLoading;
+
+  const subColumns: DataTableColumn<WebhookSubscription>[] = [
+    { id: 'id', header: 'ID', cell: sub => <span className="tabular-nums text-slate-600">{sub.id}</span> },
+    {
+      id: 'nome',
+      header: 'Nome',
+      cell: sub => (
+        <div className="min-w-0">
+          <p className="font-semibold text-slate-900">{sub.name}</p>
+          {sub.description && <p className="max-w-[16rem] truncate text-xs text-slate-600" title={sub.description}>{sub.description}</p>}
+        </div>
+      ),
+    },
+    {
+      id: 'tipo',
+      header: 'Tipo de evento',
+      cell: sub => (
+        <div className="min-w-0">
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">{sub.event_type}</span>
+          {/* AJ-PRJ-01/CLI-07 (bloco B08): o tipo que saiu do catálogo continua na assinatura, com o aviso (não é mais emitido). */}
+          {eventCatalog.length > 0 && !eventCatalog.some(e => e.eventType === sub.event_type) && (
+            <p className="mt-1 text-xs font-medium text-warning-fg">Tipo de evento retirado do catálogo</p>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'url',
+      header: 'URL de destino',
+      cell: sub => <span className="block max-w-[14rem] truncate text-slate-700" title={sub.target_url}>{sub.target_url}</span>,
+    },
+    { id: 'metodo', header: 'Método', cell: sub => <Badge>{sub.http_method}</Badge> },
+    { id: 'tentativas', header: 'Máx. tentativas', numeric: true, cell: sub => formatNumber(sub.max_retries) },
+    { id: 'status', header: 'Situação', cell: sub => <StatusBadge domain="cadastro" status={sub.is_active ? 'ATIVO' : 'INATIVO'} /> },
+    {
+      id: 'acoes',
+      header: 'Ações',
+      actions: true,
+      cell: sub => (
+        <>
+          {canUpdate && (
+            <>
+              <IconButton label={`Editar webhook ${sub.name}`} icon={<Pencil />} onClick={() => openEdit(sub)} />
+              <IconButton
+                label={sub.is_active ? `Inativar webhook ${sub.name}` : `Ativar webhook ${sub.name}`}
+                icon={sub.is_active ? <CircleOff /> : <Power />}
+                onClick={() => handleToggle(sub)}
+              />
+            </>
+          )}
+          <IconButton
+            label={`Ver entregas do webhook ${sub.name}`}
+            icon={<Send />}
+            onClick={() => { setActiveTab('deliveries'); setDFilterSubId(String(sub.id)); }}
+          />
+          {canDelete && (
+            <IconButton
+              label={`Excluir webhook ${sub.name}`}
+              icon={<Trash2 />}
+              className="ml-2"
+              onClick={() => setConfirmDelete({ id: sub.id, name: sub.name })}
+            />
+          )}
+        </>
+      ),
+    },
+  ];
+
+  const delivColumns: DataTableColumn<WebhookDelivery>[] = [
+    { id: 'id', header: 'ID', cell: d => <span className="tabular-nums text-slate-600">{d.id}</span> },
+    { id: 'evento', header: 'ID do evento', cell: d => <span className="block max-w-[9rem] truncate font-mono text-xs text-slate-700" title={d.event_id}>{d.event_id}</span> },
+    { id: 'tipo', header: 'Tipo', cell: d => <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">{d.event_type}</span> },
+    { id: 'webhook', header: 'Webhook (ID)', numeric: true, cell: d => d.subscription_id },
+    { id: 'status', header: 'Status', cell: d => <StatusBadge domain="entregaWebhook" status={d.status} /> },
+    { id: 'tentativas', header: 'Tentativas', numeric: true, cell: d => formatNumber(d.attempts_count) },
+    { id: 'proxima', header: 'Próxima tentativa', cell: d => <span className="whitespace-nowrap text-slate-700">{formatDateTimeSeconds(d.next_retry_at)}</span> },
+    { id: 'criada', header: 'Criada em', cell: d => <span className="whitespace-nowrap text-slate-700">{formatDateTimeSeconds(d.created_at)}</span> },
+    {
+      id: 'acoes',
+      header: 'Ações',
+      actions: true,
+      cell: d => (
+        <>
+          <IconButton label={`Ver detalhe da entrega ${d.id}`} icon={<Eye />} onClick={() => openDelivDetail(d.id)} />
+          {canUpdate && ['FAILED', 'DEAD_LETTER'].includes(d.status) && (
+            <IconButton label={`Reprocessar entrega ${d.id}`} icon={<RotateCcw />} onClick={() => setConfirmRetryId(d.id)} />
+          )}
+          {canUpdate && ['PENDING', 'RETRY_SCHEDULED'].includes(d.status) && (
+            <IconButton label={`Cancelar entrega ${d.id}`} icon={<Ban />} className="ml-2" onClick={() => setConfirmCancelId(d.id)} />
+          )}
+        </>
+      ),
+    },
+  ];
+
+  const formErrors = form.formState.errors;
 
   // ── Render ────────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-5">
-      {/* Toasts */}
-      <div className="fixed top-4 right-4 z-50 w-80">
-        {toasts.map(t => <Toast key={t.id} toast={t} onClose={removeToast} />)}
-      </div>
+      <PageHeader
+        title="Webhooks de Eventos"
+        description="Envio de eventos do sistema para outros sistemas: webhooks cadastrados, entregas e saúde do envio."
+        actions={
+          <>
+            <Button variant="secondary" onClick={refreshActiveTab} loading={isRefreshing} leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}>
+              Atualizar
+            </Button>
+            {canCreate && (
+              <Button leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={openCreate}>
+                Novo webhook
+              </Button>
+            )}
+          </>
+        }
+      />
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <Webhook className="w-5 h-5 text-primary" />
-          <div>
-            <h1 className="text-xl font-bold text-slate-800">Webhooks de Eventos</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Subscriptions, entregas e monitoramento do dispatcher</p>
-          </div>
-        </div>
-        <button
-          onClick={() => activeTab === 'subscriptions' ? loadSubs() : activeTab === 'deliveries' ? loadDelivs() : loadHealth()}
-          title="Atualizar"
-          className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-slate-100"
-        >
-          <RefreshCw className="w-4 h-4" />
-        </button>
-      </div>
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as TabKey)}>
+        <TabsList aria-label="Seções de webhooks">
+          <TabsTrigger value="subscriptions" icon={<Webhook aria-hidden="true" />}>Webhooks</TabsTrigger>
+          <TabsTrigger value="deliveries" icon={<Send aria-hidden="true" />}>Entregas</TabsTrigger>
+          <TabsTrigger value="health" icon={<Activity aria-hidden="true" />}>Saúde do envio</TabsTrigger>
+        </TabsList>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-border">
-        {(['subscriptions', 'deliveries', 'health'] as const).map(tab => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-              activeTab === tab
-                ? 'border-primary text-primary'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {tab === 'subscriptions' ? 'Webhooks' : tab === 'deliveries' ? 'Entregas' : 'Health'}
-          </button>
-        ))}
-      </div>
-
-      {/* ===================================================================== */}
-      {/* TAB: SUBSCRIPTIONS */}
-      {/* ===================================================================== */}
-      {activeTab === 'subscriptions' && (
-        <div className="space-y-4">
-          {/* Filters + Create */}
-          <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center justify-between">
-            <div className="flex flex-wrap gap-2 flex-1">
-              <div className="relative min-w-[180px]">
-                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text" value={subFilterName} onChange={e => setSubFilterName(e.target.value)}
-                  placeholder="Buscar por nome..."
-                  className="pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 w-full"
-                />
-              </div>
+        {/* ===================================================================== */}
+        {/* ABA: WEBHOOKS                                                          */}
+        {/* ===================================================================== */}
+        <TabsContent value="subscriptions" className="space-y-4">
+          <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Nome">
+              {(p) => (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                  <Input {...p} type="search" value={subFilterName} onChange={e => setSubFilterName(e.target.value)} placeholder="Buscar por nome..." className="pl-8" />
+                </div>
+              )}
+            </Field>
+            <Field label="Tipo de evento">
               <SearchableSelect
-                className="min-w-[200px]"
                 value={subFilterType} onChange={setSubFilterType}
                 placeholder="Todos os tipos" emptyLabel="Todos os tipos"
-                options={eventCatalog.map(t => ({ value: t.eventType, label: t.eventType }))}
+                options={eventCatalog.map(t => ({ value: t.eventType, label: t.eventType, description: t.description }))}
               />
-              <select value={subFilterActive} onChange={e => setSubFilterActive(e.target.value)}
-                className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 text-slate-700">
-                <option value="">Todos os status</option>
-                <option value="true">Ativo</option>
-                <option value="false">Inativo</option>
-              </select>
-            </div>
-            {canCreate && (
-              <button onClick={openCreate}
-                className="flex items-center gap-1.5 bg-primary hover:bg-primary/90 text-white text-xs font-bold px-4 py-2 rounded-lg shadow-sm whitespace-nowrap">
-                <Plus className="w-3.5 h-3.5" /> Novo Webhook
-              </button>
-            )}
-          </div>
-
-          {/* Table */}
-          <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
-            {subsLoading ? (
-              <SkeletonTable rows={6} columns={7} className="border-0 rounded-none shadow-none" />
-            ) : subs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16">
-                <Webhook className="w-10 h-10 text-muted-foreground/30 mb-3" />
-                <p className="text-sm font-semibold">Nenhum webhook encontrado.</p>
-                {canCreate && <p className="text-xs text-muted-foreground mt-1">Clique em "Novo Webhook" para criar o primeiro.</p>}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-b border-border bg-slate-50">
-                    <tr>
-                      {['ID', 'Nome', 'Tipo de Evento', 'URL Destino', 'Método', 'Retries', 'Status', 'Ações'].map(h => (
-                        <th key={h} className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {subs.map(sub => (
-                      <tr key={sub.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="px-4 py-3 text-xs text-muted-foreground">{sub.id}</td>
-                        <td className="px-4 py-3">
-                          <p className="text-xs font-semibold text-foreground">{sub.name}</p>
-                          {sub.description && <p className="text-[10px] text-muted-foreground truncate max-w-[160px]">{sub.description}</p>}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">{sub.event_type}</span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600 max-w-[200px]">
-                          <span className="truncate block" title={sub.target_url}>{sub.target_url}</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="text-[10px] font-semibold bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">{sub.http_method}</span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-center text-slate-600">{sub.max_retries}</td>
-                        <td className="px-4 py-3">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sub.is_active ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
-                            {sub.is_active ? 'Ativo' : 'Inativo'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1">
-                            {canUpdate && (
-                              <>
-                                <button onClick={() => openEdit(sub)} title="Editar"
-                                  className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-md transition">
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button onClick={() => handleToggle(sub)} title={sub.is_active ? 'Inativar' : 'Ativar'}
-                                  className="p-1.5 text-muted-foreground hover:text-amber-500 hover:bg-amber-50 rounded-md transition">
-                                  {sub.is_active ? <ToggleRight className="w-3.5 h-3.5" /> : <ToggleLeft className="w-3.5 h-3.5" />}
-                                </button>
-                              </>
-                            )}
-                            <button onClick={() => { setActiveTab('deliveries'); setDFilterSubId(String(sub.id)); }}
-                              title="Ver entregas"
-                              className="p-1.5 text-muted-foreground hover:text-blue-500 hover:bg-blue-50 rounded-md transition">
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-                            {canDelete && (
-                              <button onClick={() => askDelete(sub)} title="Excluir"
-                                className="p-1.5 text-muted-foreground hover:text-danger hover:bg-red-50 rounded-md transition">
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            </Field>
+            <Field label="Situação">
+              <Select placeholder="Todas" options={ACTIVE_OPTIONS} value={subFilterActive} onChange={e => setSubFilterActive(e.target.value)} />
+            </Field>
+            {hasSubFilters && (
+              <div>
+                <Button variant="secondary" onClick={clearSubFilters}>Limpar filtros</Button>
               </div>
             )}
           </div>
-          <Pagination page={subsPage} totalPages={subsTotalPages} total={subsTotal} pageSize={PAGE_SIZE} onPageChange={setSubsPage} showGoTo className="mt-2" />
-        </div>
-      )}
 
-      {/* ===================================================================== */}
-      {/* TAB: DELIVERIES */}
-      {/* ===================================================================== */}
-      {activeTab === 'deliveries' && (
-        <div className="space-y-4">
-          {/* Filters */}
-          <div className="flex flex-wrap gap-2">
-            <select value={dFilterStatus} onChange={e => setDFilterStatus(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 text-slate-700">
-              <option value="">Todos os status</option>
-              {DELIVERY_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input type="text" value={dFilterType} onChange={e => setDFilterType(e.target.value)}
-                placeholder="Tipo de evento..."
-                className="pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 w-[180px]" />
-            </div>
-            <input type="text" value={dFilterSubId} onChange={e => setDFilterSubId(e.target.value)}
-              placeholder="ID da subscription..."
-              className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 w-[160px]" />
-            <input type="text" value={dFilterEventId} onChange={e => setDFilterEventId(e.target.value)}
-              placeholder="Event ID (parcial)..."
-              className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 w-[200px]" />
-            <input type="date" value={dFilterFrom} onChange={e => setDFilterFrom(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25" />
-            <input type="date" value={dFilterTo} onChange={e => setDFilterTo(e.target.value)}
-              className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25" />
-            {(dFilterStatus || dFilterType || dFilterSubId || dFilterEventId || dFilterFrom || dFilterTo) && (
-              <button onClick={() => { setDFilterStatus(''); setDFilterType(''); setDFilterSubId(''); setDFilterEventId(''); setDFilterFrom(''); setDFilterTo(''); }}
-                className="px-3 py-2 text-xs text-muted-foreground hover:text-danger border border-slate-200 rounded-lg hover:border-red-200 transition">
-                Limpar filtros
-              </button>
+          <DataTable
+            caption="Webhooks cadastrados"
+            data={subs}
+            columns={subColumns}
+            getRowId={sub => String(sub.id)}
+            loading={subsLoading && subs.length === 0}
+            busy={subsLoading && subs.length > 0}
+            emptyState={
+              <EmptyState
+                icon={<Webhook className="h-6 w-6" />}
+                title={hasSubFilters ? 'Nenhum webhook encontrado para os filtros aplicados.' : 'Nenhum webhook encontrado.'}
+                description={!hasSubFilters && canCreate ? 'Use "Novo webhook" para cadastrar o primeiro.' : undefined}
+                action={hasSubFilters && <Button variant="secondary" onClick={clearSubFilters}>Limpar filtros</Button>}
+              />
+            }
+          />
+          <Pagination
+            page={subsPage} totalPages={subsTotalPages} total={subsTotal} pageSize={PAGE_SIZE}
+            onPageChange={setSubsPage} showGoTo className="mt-2"
+            itemLabel={{ singular: 'webhook', plural: 'webhooks' }}
+          />
+        </TabsContent>
+
+        {/* ===================================================================== */}
+        {/* ABA: ENTREGAS                                                          */}
+        {/* ===================================================================== */}
+        <TabsContent value="deliveries" className="space-y-4">
+          {/* Filtros: busca única + Status; o resto em "Mais filtros" (padrão global de filtros). */}
+          <FilterBar
+            search={{
+              label: 'Buscar entregas',
+              value: dSearch,
+              onChange: setDSearch,
+              placeholder: 'Tipo do evento (ex.: ciclo.criado), ID do evento ou nome do webhook...',
+            }}
+            primary={(
+              <Field label="Status">
+                <Select placeholder="Todos os status" options={DELIVERY_STATUS_OPTIONS} value={dFilterStatus} onChange={e => setDFilterStatus(e.target.value)} />
+              </Field>
             )}
-          </div>
+            moreCount={delivMoreCount}
+            hasFilters={hasDelivFilters}
+            onClear={clearDelivFilters}
+          >
+            <Field label="Webhook (ID)">
+              <Input type="text" inputMode="numeric" value={dFilterSubId} onChange={e => setDFilterSubId(e.target.value)} />
+            </Field>
+            <DateRangeFilter
+              className="sm:col-span-2"
+              legend="Período de criação"
+              hideLegend
+              fromLabel="Criada em (de)"
+              toLabel="Criada em (até)"
+              value={{ from: dFilterFrom, to: dFilterTo }}
+              onChange={(range) => { setDFilterFrom(range.from); setDFilterTo(range.to); }}
+            />
+          </FilterBar>
 
-          {/* Table */}
-          <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
-            {delivsLoading ? (
-              <SkeletonTable rows={8} columns={7} className="border-0 rounded-none shadow-none" />
-            ) : delivs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16">
-                <Activity className="w-10 h-10 text-muted-foreground/30 mb-3" />
-                <p className="text-sm font-semibold">Nenhuma entrega encontrada.</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-b border-border bg-slate-50">
-                    <tr>
-                      {['ID', 'Event ID', 'Tipo', 'Sub ID', 'Status', 'Tentativas', 'Próximo Retry', 'Criado em', 'Ações'].map(h => (
-                        <th key={h} className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {delivs.map((d: any) => (
-                      <tr key={d.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="px-4 py-3 text-xs text-muted-foreground">{d.id}</td>
-                        <td className="px-4 py-3 text-[10px] font-mono text-slate-600 max-w-[140px]">
-                          <span className="truncate block" title={d.event_id}>{d.event_id}</span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-mono text-[11px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">{d.event_type}</span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-muted-foreground">{d.subscription_id}</td>
-                        <td className="px-4 py-3">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${deliveryStatusColor(d.status)}`}>{d.status}</span>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-center">{d.attempts_count}</td>
-                        <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                          {d.next_retry_at ? fmtDt(d.next_retry_at) : '—'}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{fmtDt(d.created_at)}</td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1">
-                            <button onClick={() => openDelivDetail(d.id)} title="Ver detalhe"
-                              className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-md transition">
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-                            {canUpdate && ['FAILED', 'DEAD_LETTER'].includes(d.status) && (
-                              <button onClick={() => handleRetry(d.id)} title="Reprocessar"
-                                className="p-1.5 text-muted-foreground hover:text-green-600 hover:bg-green-50 rounded-md transition">
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {canUpdate && ['PENDING', 'RETRY_SCHEDULED'].includes(d.status) && (
-                              <button onClick={() => handleCancel(d.id)} title="Cancelar"
-                                className="p-1.5 text-muted-foreground hover:text-danger hover:bg-red-50 rounded-md transition">
-                                <XCircle className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-          <Pagination page={delivsPage} totalPages={delivsTotalPages} total={delivsTotal} pageSize={PAGE_SIZE} onPageChange={setDelivsPage} showGoTo className="mt-2" />
-        </div>
-      )}
+          <DataTable
+            caption="Entregas de webhooks"
+            data={delivs}
+            columns={delivColumns}
+            getRowId={d => String(d.id)}
+            loading={delivsLoading && delivs.length === 0}
+            busy={delivsLoading && delivs.length > 0}
+            emptyState={
+              <EmptyState
+                icon={<Activity className="h-6 w-6" />}
+                title={hasDelivFilters ? 'Nenhuma entrega encontrada para os filtros aplicados.' : 'Nenhuma entrega encontrada.'}
+                action={hasDelivFilters && <Button variant="secondary" onClick={clearDelivFilters}>Limpar filtros</Button>}
+              />
+            }
+          />
+          <Pagination
+            page={delivsPage} totalPages={delivsTotalPages} total={delivsTotal} pageSize={PAGE_SIZE}
+            onPageChange={setDelivsPage} showGoTo className="mt-2"
+            itemLabel={{ singular: 'entrega', plural: 'entregas' }}
+          />
+        </TabsContent>
 
-      {/* ===================================================================== */}
-      {/* TAB: HEALTH */}
-      {/* ===================================================================== */}
-      {activeTab === 'health' && (
-        <div className="space-y-5">
+        {/* ===================================================================== */}
+        {/* ABA: SAÚDE DO ENVIO                                                    */}
+        {/* ===================================================================== */}
+        <TabsContent value="health" className="space-y-5">
           {healthLoading ? (
             <SkeletonTable rows={3} columns={4} className="border-0 shadow-none" />
           ) : !health ? (
-            <div className="flex flex-col items-center justify-center py-16">
-              <AlertTriangle className="w-10 h-10 text-muted-foreground/30 mb-3" />
-              <p className="text-sm font-semibold">Dados de health indisponíveis.</p>
+            <div className={cardClass}>
+              <EmptyState
+                icon={<AlertTriangle className="h-6 w-6" />}
+                title="Dados de saúde do envio indisponíveis."
+                action={<Button variant="secondary" onClick={loadHealth}>Tentar novamente</Button>}
+              />
             </div>
           ) : (
             <>
-              {/* Worker status */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {[
-                  { label: 'Worker habilitado', value: health.worker_enabled ? 'SIM' : 'NÃO', ok: health.worker_enabled },
-                  { label: 'Worker em execução', value: health.worker_running  ? 'SIM' : 'NÃO', ok: health.worker_running  },
-                ].map(({ label, value, ok }) => (
-                  <div key={label} className="flex items-center gap-3 bg-white rounded-xl border border-border p-4 shadow-sm">
-                    {ok ? <CheckCircle className="w-5 h-5 text-green-500 flex-shrink-0" /> : <Clock className="w-5 h-5 text-slate-400 flex-shrink-0" />}
-                    <div>
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">{label}</p>
-                      <p className={`text-sm font-bold mt-0.5 ${ok ? 'text-green-600' : 'text-slate-500'}`}>{value}</p>
-                    </div>
+                  { label: 'Envio automático habilitado', ok: health.worker_enabled },
+                  { label: 'Envio automático em execução', ok: health.worker_running },
+                ].map(({ label, ok }) => (
+                  <div key={label} className={cn(cardClass, 'p-4')}>
+                    <dt className="flex items-center gap-2 text-sm text-slate-700">
+                      {ok
+                        ? <CheckCircle className="h-5 w-5 flex-shrink-0 text-success" aria-hidden="true" />
+                        : <Clock className="h-5 w-5 flex-shrink-0 text-slate-500" aria-hidden="true" />}
+                      {label}
+                    </dt>
+                    <dd className="mt-1.5 pl-7"><Badge tone={ok ? 'success' : 'neutral'}>{ok ? 'Sim' : 'Não'}</Badge></dd>
                   </div>
                 ))}
-              </div>
+              </dl>
 
-              {/* Delivery counts */}
-              <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wide mb-3">Entregas por Status</p>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <section aria-labelledby="saude-entregas">
+                <h2 id="saude-entregas" className="mb-3 text-base font-semibold text-slate-900">Entregas por status</h2>
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {DELIVERY_STATUSES.map(status => (
-                    <div key={status} className="bg-white rounded-xl border border-border p-4 shadow-sm">
-                      <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">{status}</p>
-                      <p className="text-2xl font-bold text-foreground mt-1">{health.deliveries[status] ?? 0}</p>
-                      <span className={`mt-2 inline-block text-[10px] font-bold px-1.5 py-0.5 rounded-full ${deliveryStatusColor(status)}`}>{status}</span>
+                    <div key={status} className={cn(cardClass, 'flex flex-col-reverse gap-2 p-4')}>
+                      <dt><StatusBadge domain="entregaWebhook" status={status} /></dt>
+                      <dd className="text-2xl font-semibold tabular-nums text-slate-900">{formatNumber(health.deliveries[status] ?? 0)}</dd>
                     </div>
                   ))}
-                </div>
-              </div>
+                </dl>
+              </section>
             </>
           )}
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
 
       {/* ===================================================================== */}
-      {/* DRAWER: Subscription Form */}
+      {/* DRAWER: formulário do webhook                                          */}
       {/* ===================================================================== */}
       <AppDrawer
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={formMode === 'create' ? 'Novo Webhook' : 'Editar Webhook'}
+        title={formMode === 'create' ? 'Novo webhook' : 'Editar webhook'}
         size="lg"
+        isDirty={form.formState.isDirty}
         footer={
-          <div className="flex gap-2 justify-end">
-            <button onClick={() => setFormOpen(false)}
-              className="px-4 py-2 text-xs font-semibold border border-border rounded-lg hover:bg-slate-50">
-              Cancelar
-            </button>
-            <button onClick={handleSaveSub} disabled={formSaving}
-              className="px-5 py-2 text-xs font-bold bg-primary hover:bg-primary/90 text-white rounded-lg disabled:opacity-60">
-              {formSaving ? 'Salvando...' : formMode === 'create' ? 'Criar Webhook' : 'Salvar Alterações'}
-            </button>
+          <div className="flex justify-end gap-2">
+            <DialogCancelButton />
+            <Button type="submit" form="form-webhook" loading={formSaving} loadingText="Salvando...">
+              {formMode === 'create' ? 'Criar webhook' : 'Salvar alterações'}
+            </Button>
           </div>
         }
       >
-        <div className="space-y-4 text-sm" key={`sub-form-${formMode}-${editingId ?? 'new'}`}>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Name */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">Nome <span className="text-danger">*</span></label>
-              <input type="text" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
-                placeholder="ex: Middleware BI — ciclo.criado"
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary" />
-            </div>
-            {/* Description */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">Descrição</label>
-              <input type="text" value={form.description ?? ''} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
-                placeholder="Finalidade desta subscription..."
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary" />
-            </div>
-            {/* Event Type */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">
-                Tipo(s) de Evento <span className="text-danger">*</span>
-              </label>
-              {formMode === 'create' ? (
-                <>
+        <Form form={form} onSubmit={handleSaveSub} id="form-webhook" className="space-y-4" key={`form-webhook-${formSession}`}>
+          <FormErrorSummary />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField name="name" label="Nome" required className="sm:col-span-2">
+              {f => <Input {...f} type="text" placeholder="ex.: Middleware BI — ciclo.criado" />}
+            </FormField>
+
+            <FormField name="description" label="Descrição" optional className="sm:col-span-2">
+              {f => <Input {...f} type="text" placeholder="Finalidade deste webhook..." />}
+            </FormField>
+
+            {formMode === 'create' ? (
+              <FormField
+                name="eventTypes"
+                label="Tipos de evento"
+                required
+                className="sm:col-span-2"
+                description="Selecionar mais de um tipo cria um webhook para cada um, todos com a mesma URL, segredo e configuração abaixo — útil quando vários eventos vão para o mesmo destino."
+              >
+                {f => (
                   <SearchableMultiSelect
                     title="Selecionar tipos de evento"
                     searchPlaceholder="Pesquisar tipo de evento..."
                     placeholder={eventCatalog.length === 0 ? 'Carregando tipos de evento...' : 'Selecione um ou mais tipos...'}
                     loading={eventCatalog.length === 0}
-                    values={createEventTypes}
-                    onChange={setCreateEventTypes}
+                    values={f.value}
+                    onChange={f.onChange}
                     options={eventCatalog.map(t => ({ value: t.eventType, label: t.eventType, description: t.description }))}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    Selecionar mais de um tipo cria uma subscription para cada um, todas com a mesma URL/secret/config abaixo — útil quando vários eventos vão para o mesmo destino.
-                  </p>
-                </>
-              ) : (
-                <>
+                )}
+              </FormField>
+            ) : (
+              <FormField
+                name="eventType"
+                label="Tipo de evento"
+                required
+                className="sm:col-span-2"
+                description={eventCatalog.find(t => t.eventType === editEventType)?.description
+                  ? `${eventCatalog.find(t => t.eventType === editEventType)?.description} — o tipo de evento não pode ser alterado depois de criado.`
+                  : 'O tipo de evento não pode ser alterado depois de criado.'}
+              >
+                {f => (
                   <SearchableSelect
+                    portal
                     disabled
-                    value={form.eventType} onChange={() => {}}
-                    options={[{ value: form.eventType, label: form.eventType }]}
+                    value={f.value} onChange={() => {}}
+                    options={[{ value: f.value, label: f.value }]}
                   />
-                  <p className="text-[10px] text-muted-foreground">
-                    {eventCatalog.find(t => t.eventType === form.eventType)?.description
-                      ? `${eventCatalog.find(t => t.eventType === form.eventType)?.description} — o tipo de evento não pode ser alterado depois de criado.`
-                      : 'O tipo de evento não pode ser alterado depois de criado.'}
-                  </p>
-                </>
+                )}
+              </FormField>
+            )}
+
+            <FormField name="httpMethod" label="Método HTTP">
+              {f => <Select {...f} options={['POST', 'PUT', 'PATCH'].map(m => ({ value: m, label: m }))} />}
+            </FormField>
+
+            <FormField name="targetUrl" label="URL de destino" required className="sm:col-span-2">
+              {f => <Input {...f} type="url" placeholder="https://middleware.example.com/webhooks/handler" />}
+            </FormField>
+
+            <FormField
+              name="secret"
+              label="Segredo de assinatura"
+              required={formMode === 'create'}
+              optional={formMode === 'edit'}
+              className="sm:col-span-2"
+              description={formMode === 'create'
+                ? 'Usado na assinatura HMAC-SHA256. Criptografado com AES-256-GCM e nunca exposto pela API.'
+                : 'Deixe em branco para manter o segredo atual. Criptografado com AES-256-GCM e nunca exposto pela API.'}
+            >
+              {f => <Input {...f} type="password" autoComplete="new-password" placeholder={formMode === 'create' ? 'Segredo para assinatura HMAC-SHA256' : '••••••••'} />}
+            </FormField>
+
+            <FormField name="timeoutMs" label="Tempo limite (ms)">
+              {f => (
+                <Input
+                  ref={f.ref} name={f.name} onBlur={f.onBlur}
+                  type="number" min={1000} max={60000} value={f.value}
+                  onChange={e => f.onChange(parseInt(e.target.value, 10) || 10000)}
+                />
               )}
+            </FormField>
+
+            <FormField name="maxRetries" label="Máx. tentativas">
+              {f => (
+                <Input
+                  ref={f.ref} name={f.name} onBlur={f.onBlur}
+                  type="number" min={0} max={10} value={f.value}
+                  onChange={e => f.onChange(parseInt(e.target.value, 10) || 0)}
+                />
+              )}
+            </FormField>
+
+            <div className="sm:col-span-2">
+              <FieldGroup legend="Cabeçalhos HTTP adicionais" optional error={formErrors.headersJson?.message}>
+                <KeyValueEditor
+                  value={form.watch('headersJson') ?? ''}
+                  onChange={headersJson => form.setValue('headersJson', headersJson, { shouldDirty: true })}
+                  keyPlaceholder="ex.: X-Custom-Header" valuePlaceholder="ex.: valor"
+                  addLabel="Adicionar cabeçalho"
+                  emptyHint="Nenhum cabeçalho adicional configurado."
+                />
+              </FieldGroup>
             </div>
-            {/* HTTP Method */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-foreground block">Método HTTP</label>
-              <select value={form.httpMethod} onChange={e => setForm(f => ({ ...f, httpMethod: e.target.value }))}
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary bg-white">
-                {['POST', 'PUT', 'PATCH'].map(m => <option key={m} value={m}>{m}</option>)}
-              </select>
-            </div>
-            {/* Target URL */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">URL de Destino <span className="text-danger">*</span></label>
-              <input type="url" value={form.targetUrl} onChange={e => setForm(f => ({ ...f, targetUrl: e.target.value }))}
-                placeholder="https://middleware.example.com/webhooks/handler"
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary" />
-            </div>
-            {/* Secret */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">
-                Secret {formMode === 'create' ? <span className="text-danger">*</span> : <span className="text-muted-foreground font-normal">(deixar em branco para manter o atual)</span>}
-              </label>
-              <input type="password" value={form.secret} onChange={e => setForm(f => ({ ...f, secret: e.target.value }))}
-                placeholder={formMode === 'create' ? 'Segredo para assinatura HMAC-SHA256' : '••••••••'}
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary" />
-              <p className="text-[10px] text-muted-foreground">Criptografado com AES-256-GCM. Nunca exposto pela API.</p>
-            </div>
-            {/* Timeout */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-foreground block">Timeout (ms)</label>
-              <input type="number" value={form.timeoutMs} min={1000} max={60000}
-                onChange={e => setForm(f => ({ ...f, timeoutMs: parseInt(e.target.value, 10) || 10000 }))}
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary" />
-            </div>
-            {/* Max Retries */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-foreground block">Máx. Retentativas</label>
-              <input type="number" value={form.maxRetries} min={0} max={10}
-                onChange={e => setForm(f => ({ ...f, maxRetries: parseInt(e.target.value, 10) || 0 }))}
-                className="w-full text-xs border border-border rounded-lg px-3 py-2 focus:ring-1 focus:ring-primary focus:border-primary" />
-            </div>
-            {/* Headers Adicionais */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">Headers Adicionais</label>
-              <KeyValueEditor
-                value={form.headersJson ?? ''}
-                onChange={headersJson => setForm(f => ({ ...f, headersJson }))}
-                keyPlaceholder="ex: X-Custom-Header" valuePlaceholder="ex: valor"
-                addLabel="Adicionar header"
-                emptyHint="Nenhum header adicional configurado."
-              />
-            </div>
-            {/* Status Filter — only meaningful for ciclo.* events */}
-            {activeFormEventTypes.some(t => t.startsWith('ciclo.')) && (
-              <div className="sm:col-span-2 space-y-1">
-                <label className="text-xs font-bold text-foreground block">Filtro de Status (opcional)</label>
-                <div className="flex flex-wrap gap-x-4 gap-y-1.5 p-3 bg-slate-50 rounded-lg border border-border">
-                  {CICLO_STATUS_OPTIONS.map(opt => {
-                    const selected = (form.statusFilter ?? '').split(',').map(s => s.trim()).filter(Boolean);
-                    const checked = selected.includes(opt.value);
-                    return (
-                      <label key={opt.value} className="flex items-center gap-1.5 text-xs text-foreground cursor-pointer">
-                        <input
-                          type="checkbox" checked={checked} className="accent-primary w-3.5 h-3.5"
-                          onChange={e => {
-                            const next = e.target.checked
-                              ? [...selected, opt.value]
-                              : selected.filter(v => v !== opt.value);
-                            setForm(f => ({ ...f, statusFilter: next.join(',') }));
-                          }}
-                        />
-                        {opt.label}
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="text-[10px] text-muted-foreground">Só dispara quando o status do ciclo estiver marcado. Deixe tudo desmarcado para não filtrar.</p>
+
+            {/* Filtro de status — só faz sentido para eventos ciclo.* */}
+            {showStatusFilter && (
+              <div className="sm:col-span-2">
+                <FieldGroup
+                  legend="Filtro de status do ciclo"
+                  optional
+                  description="Só dispara quando o status do ciclo estiver marcado. Deixe tudo desmarcado para não filtrar."
+                >
+                  <div className="flex flex-wrap gap-x-4 gap-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    {CICLO_STATUS_OPTIONS.map(opt => {
+                      const selected = statusFilter.split(',').map(s => s.trim()).filter(Boolean);
+                      const checked = selected.includes(opt.value);
+                      return (
+                        <label key={opt.value} className="flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+                          <input
+                            type="checkbox" checked={checked} className="h-4 w-4 accent-primary"
+                            onChange={e => {
+                              const next = e.target.checked
+                                ? [...selected, opt.value]
+                                : selected.filter(v => v !== opt.value);
+                              form.setValue('statusFilter', next.join(','), { shouldDirty: true });
+                            }}
+                          />
+                          {opt.label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </FieldGroup>
               </div>
             )}
-            {/* Filtro Avançado */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">Filtro Avançado (opcional)</label>
-              <KeyValueEditor
-                value={form.filterJson ?? ''}
-                onChange={filterJson => setForm(f => ({ ...f, filterJson }))}
-                keyPlaceholder="ex: projetoId" valuePlaceholder="ex: 123"
-                addLabel="Adicionar condição" arrayValues
-                emptyHint="Nenhuma condição configurada — dispara para qualquer evento do tipo escolhido."
-              />
-              <p className="text-[10px] text-muted-foreground">Só dispara quando todos os campos informados baterem com os dados do evento. Para aceitar mais de um valor, separe por vírgula no campo Valor.</p>
+
+            <div className="sm:col-span-2">
+              <FieldGroup
+                legend="Filtro avançado"
+                optional
+                error={formErrors.filterJson?.message}
+                description="Só dispara quando todos os campos informados baterem com os dados do evento. Para aceitar mais de um valor, separe por vírgula no campo Valor."
+              >
+                <KeyValueEditor
+                  value={form.watch('filterJson') ?? ''}
+                  onChange={filterJson => form.setValue('filterJson', filterJson, { shouldDirty: true })}
+                  keyPlaceholder="ex.: projetoId" valuePlaceholder="ex.: 123"
+                  addLabel="Adicionar condição" arrayValues
+                  emptyHint="Nenhuma condição configurada — dispara para qualquer evento do tipo escolhido."
+                />
+              </FieldGroup>
             </div>
-            {/* Retry Strategy */}
-            <div className="sm:col-span-2 space-y-1">
-              <label className="text-xs font-bold text-foreground block">Estratégia de Retentativa (opcional)</label>
-              <RetryStrategyEditor
-                value={form.retryStrategyJson ?? ''}
-                onChange={retryStrategyJson => setForm(f => ({ ...f, retryStrategyJson }))}
-              />
+
+            <div className="sm:col-span-2">
+              <FieldGroup legend="Estratégia de tentativas" optional error={formErrors.retryStrategyJson?.message}>
+                <RetryStrategyEditor
+                  key={`retry-${formSession}`}
+                  value={form.getValues('retryStrategyJson') ?? ''}
+                  onChange={retryStrategyJson => form.setValue('retryStrategyJson', retryStrategyJson, { shouldDirty: true })}
+                />
+              </FieldGroup>
             </div>
-            {/* Is Active */}
-            <div className="sm:col-span-2 flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-border">
+
+            <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-2">
+              <input
+                id={`webhook-ativo-${formSession}`}
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 cursor-pointer accent-primary"
+                aria-describedby={`webhook-ativo-${formSession}-ajuda`}
+                {...form.register('isActive')}
+              />
               <div>
-                <p className="text-xs font-bold text-foreground">Ativo</p>
-                <p className="text-[10px] text-muted-foreground">Se desativado, o dispatcher ignorará esta subscription.</p>
+                <label htmlFor={`webhook-ativo-${formSession}`} className="cursor-pointer text-sm font-medium text-slate-800">Webhook ativo</label>
+                <p id={`webhook-ativo-${formSession}-ajuda`} className="text-xs text-slate-600">Se desativado, o envio automático ignora este webhook.</p>
               </div>
-              <input type="checkbox" checked={form.isActive} onChange={e => setForm(f => ({ ...f, isActive: e.target.checked }))}
-                className="accent-primary w-4 h-4 cursor-pointer" />
             </div>
           </div>
-        </div>
+        </Form>
       </AppDrawer>
 
       {/* ===================================================================== */}
-      {/* DRAWER: Delivery Detail */}
+      {/* DRAWER: detalhe da entrega                                             */}
       {/* ===================================================================== */}
       <AppDrawer
         open={delivDetailOpen}
         onClose={() => setDelivDetailOpen(false)}
-        title="Detalhe da Entrega"
+        title="Detalhe da entrega"
         size="xl"
         footer={
-          <div className="flex items-center gap-2 justify-between w-full">
-            <div className="flex gap-2">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
               {canUpdate && delivDetail && ['FAILED', 'DEAD_LETTER'].includes(delivDetail.status) && (
-                <button onClick={() => handleRetry(delivDetail.id)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-green-50 hover:bg-green-100 text-green-700 border border-green-200 rounded-lg">
-                  <RotateCcw className="w-3.5 h-3.5" /> Reprocessar
-                </button>
+                <Button variant="secondary" leftIcon={<RotateCcw className="h-4 w-4" aria-hidden="true" />} onClick={() => setConfirmRetryId(delivDetail.id)}>
+                  Reprocessar entrega
+                </Button>
               )}
               {canUpdate && delivDetail && ['PENDING', 'RETRY_SCHEDULED'].includes(delivDetail.status) && (
-                <button onClick={() => handleCancel(delivDetail.id)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-red-50 hover:bg-red-100 text-danger border border-red-200 rounded-lg">
-                  <XCircle className="w-3.5 h-3.5" /> Cancelar
-                </button>
+                <Button variant="secondary" leftIcon={<Ban className="h-4 w-4" aria-hidden="true" />} onClick={() => setConfirmCancelId(delivDetail.id)}>
+                  Cancelar entrega
+                </Button>
               )}
             </div>
-            <button onClick={() => setDelivDetailOpen(false)}
-              className="px-4 py-2 text-xs font-semibold border border-border rounded-lg hover:bg-slate-50">
-              Fechar
-            </button>
+            <Button variant="secondary" onClick={() => setDelivDetailOpen(false)}>Fechar</Button>
           </div>
         }
       >
         {delivDetailLoading ? (
           <SkeletonTable rows={5} columns={3} compact className="border-0 shadow-none" />
         ) : !delivDetail ? (
-          <p className="text-sm text-center py-8 text-muted-foreground">Entrega não encontrada.</p>
+          <p className="py-8 text-center text-sm text-slate-600">Entrega não encontrada.</p>
         ) : (
           <div className="space-y-5 text-sm">
-            {/* Header info */}
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                ['ID', delivDetail.id],
-                ['Status', delivDetail.status],
-                ['Tipo', delivDetail.event_type],
-                ['Subscription', delivDetail.subscription_id],
-                ['Tentativas', delivDetail.attempts_count],
-                ['Enviado em', fmtDt(delivDetail.dispatched_at)],
-                ['Criado em', fmtDt(delivDetail.created_at)],
-                ['Correlation ID', delivDetail.correlation_id ?? '—'],
-                ['Idempotency Key', delivDetail.idempotency_key],
-                ['Event ID', delivDetail.event_id],
-              ].map(([label, val]) => (
-                <div key={label} className="bg-[#f8fafc] rounded-lg p-2.5 border border-slate-100">
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">{label}</p>
-                  <p className="text-xs font-medium text-foreground truncate mt-0.5">{String(val)}</p>
-                </div>
-              ))}
-            </div>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DetailItem label="ID">{delivDetail.id}</DetailItem>
+              <DetailItem label="Status">
+                <StatusBadge domain="entregaWebhook" status={delivDetail.status} />
+                <span className="ml-2 font-mono text-xs text-slate-600">{delivDetail.status}</span>
+              </DetailItem>
+              <DetailItem label="Tipo do evento" mono>{delivDetail.event_type}</DetailItem>
+              <DetailItem label="Webhook (ID)">{delivDetail.subscription_id}</DetailItem>
+              <DetailItem label="Tentativas">{formatNumber(delivDetail.attempts_count)}</DetailItem>
+              <DetailItem label="Enviada em">{formatDateTimeSeconds(delivDetail.dispatched_at)}</DetailItem>
+              <DetailItem label="Criada em">{formatDateTimeSeconds(delivDetail.created_at)}</DetailItem>
+              <DetailItem label="ID de correlação" mono>{delivDetail.correlation_id ?? '—'}</DetailItem>
+              <DetailItem label="Chave de idempotência" mono>{delivDetail.idempotency_key}</DetailItem>
+              <DetailItem label="ID do evento" mono>{delivDetail.event_id}</DetailItem>
+            </dl>
 
-            {/* Status badge */}
-            <span className={`inline-block text-[11px] font-bold px-3 py-1 rounded-full ${deliveryStatusColor(delivDetail.status)}`}>
-              {delivDetail.status}
-            </span>
-
-            {/* Last error */}
             {delivDetail.last_error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
-                <p className="text-[10px] font-bold text-red-600 uppercase mb-1">Último Erro</p>
-                <p className="text-xs text-red-700">{delivDetail.last_error}</p>
+              <div className="rounded-lg border border-danger-border bg-danger-bg p-3 text-danger-fg">
+                <p className="mb-1 text-xs font-semibold">Último erro</p>
+                <p className="text-sm">{delivDetail.last_error}</p>
               </div>
             )}
 
-            {/* Next retry */}
             {delivDetail.next_retry_at && (
-              <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg flex items-center gap-2">
-                <Clock className="w-4 h-4 text-yellow-600" />
-                <p className="text-xs text-yellow-700">Próximo retry: <strong>{fmtDt(delivDetail.next_retry_at)}</strong></p>
+              <div className="flex items-center gap-2 rounded-lg border border-warning-border bg-warning-bg p-3 text-warning-fg">
+                <Clock className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                <p className="text-sm">Próxima tentativa: <strong>{formatDateTimeSeconds(delivDetail.next_retry_at)}</strong></p>
               </div>
             )}
 
-            {/* Payload */}
             <div>
-              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide mb-1.5">Payload JSON</p>
-              <pre className="bg-slate-900 text-green-400 text-[10px] p-3 rounded-lg overflow-auto max-h-52 font-mono leading-relaxed">
+              <p className="mb-1.5 text-xs font-medium text-slate-600">Conteúdo enviado (JSON)</p>
+              <pre className={cn(codeBlockClass, 'max-h-52')}>
                 {formatSanitizedJson(delivDetail.payload_json ?? '{}')}
               </pre>
             </div>
 
-            {/* Attempts */}
             {delivDetail.attempts && delivDetail.attempts.length > 0 && (
-              <div>
-                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide mb-2">
+              <section aria-labelledby="entrega-tentativas">
+                <h3 id="entrega-tentativas" className="mb-2 text-sm font-semibold text-slate-900">
                   Tentativas ({delivDetail.attempts.length})
-                </p>
-                <div className="space-y-2">
-                  {delivDetail.attempts.map(att => (
-                    <div key={att.id} className="border border-border rounded-lg overflow-hidden">
-                      <button
-                        className="w-full flex items-center justify-between px-3 py-2.5 bg-slate-50 hover:bg-slate-100 transition"
-                        onClick={() => toggleAttempt(att.id)}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-bold bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded">#{att.attempt_number}</span>
-                          {att.response_status
-                            ? <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${att.response_status >= 200 && att.response_status < 300 ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>HTTP {att.response_status}</span>
-                            : <span className="text-[10px] font-bold bg-orange-100 text-orange-600 px-2 py-0.5 rounded">sem resposta</span>
-                          }
-                          <span className="text-[10px] text-muted-foreground">{att.duration_ms}ms</span>
-                          <span className="text-[10px] text-muted-foreground">{fmtDt(att.created_at)}</span>
-                        </div>
-                        {expandedAttempts.has(att.id) ? <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" /> : <ChevronRight className="w-3.5 h-3.5 text-muted-foreground" />}
-                      </button>
-                      {expandedAttempts.has(att.id) && (
-                        <div className="p-3 space-y-2 bg-white text-xs">
-                          <p className="text-[10px] text-muted-foreground"><strong>URL:</strong> {att.request_url}</p>
-                          {att.error_message && <p className="text-danger"><strong>Erro:</strong> {att.error_message}</p>}
-                          {att.retry_after_ms && <p className="text-muted-foreground"><strong>Retry-After:</strong> {att.retry_after_ms}ms</p>}
-                          {att.request_headers_masked && (
-                            <div>
-                              <p className="text-[10px] font-bold text-muted-foreground uppercase mb-1">Request Headers (mascarados)</p>
-                              <pre className="bg-slate-900 text-blue-300 text-[10px] p-2 rounded font-mono overflow-auto max-h-24">
-                                {(() => { try { return JSON.stringify(JSON.parse(att.request_headers_masked), null, 2); } catch { return att.request_headers_masked; } })()}
-                              </pre>
-                            </div>
-                          )}
-                          {att.response_body_truncated && (
-                            <div>
-                              <p className="text-[10px] font-bold text-muted-foreground uppercase mb-1">Response Body (truncado)</p>
-                              <pre className="bg-slate-900 text-yellow-300 text-[10px] p-2 rounded font-mono overflow-auto max-h-24">
-                                {att.response_body_truncated}
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
+                </h3>
+                <ul className="space-y-2">
+                  {delivDetail.attempts.map(att => {
+                    const expanded = expandedAttempts.has(att.id);
+                    const panelId = `tentativa-${att.id}-detalhe`;
+                    const ok = !!att.response_status && att.response_status >= 200 && att.response_status < 300;
+                    return (
+                      <li key={att.id} className="overflow-hidden rounded-lg border border-slate-200">
+                        <button
+                          type="button"
+                          className="flex w-full items-center justify-between gap-2 bg-slate-50 px-3 py-2.5 text-left transition hover:bg-slate-100"
+                          onClick={() => toggleAttempt(att.id)}
+                          aria-expanded={expanded}
+                          aria-controls={panelId}
+                        >
+                          <span className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="rounded bg-slate-200 px-1.5 py-0.5 font-semibold text-slate-700">Tentativa {att.attempt_number}</span>
+                            {att.response_status
+                              ? <Badge tone={ok ? 'success' : 'danger'}>HTTP {att.response_status}</Badge>
+                              : <Badge tone="warning">sem resposta</Badge>}
+                            <span className="text-slate-600">{formatNumber(att.duration_ms)} ms</span>
+                            <span className="text-slate-600">{formatDateTimeSeconds(att.created_at)}</span>
+                          </span>
+                          {expanded
+                            ? <ChevronDown className="h-4 w-4 flex-shrink-0 text-slate-500" aria-hidden="true" />
+                            : <ChevronRight className="h-4 w-4 flex-shrink-0 text-slate-500" aria-hidden="true" />}
+                        </button>
+                        {expanded && (
+                          <div id={panelId} className="space-y-2 bg-white p-3 text-sm">
+                            <p className="break-all text-xs text-slate-700"><strong>URL:</strong> {att.request_url}</p>
+                            {att.error_message && <p className="text-danger-fg"><strong>Erro:</strong> {att.error_message}</p>}
+                            {att.retry_after_ms && <p className="text-slate-700"><strong>Retry-After:</strong> {formatNumber(att.retry_after_ms)} ms</p>}
+                            {att.request_headers_masked && (
+                              <div>
+                                <p className="mb-1 text-xs font-medium text-slate-600">Cabeçalhos da requisição (mascarados)</p>
+                                <pre className={cn(codeBlockClass, 'max-h-24 p-2')}>
+                                  {(() => { try { return JSON.stringify(JSON.parse(att.request_headers_masked), null, 2); } catch { return att.request_headers_masked; } })()}
+                                </pre>
+                              </div>
+                            )}
+                            {att.response_body_truncated && (
+                              <div>
+                                <p className="mb-1 text-xs font-medium text-slate-600">Corpo da resposta (truncado)</p>
+                                <pre className={cn(codeBlockClass, 'max-h-24 p-2')}>
+                                  {att.response_body_truncated}
+                                </pre>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             )}
           </div>
         )}
       </AppDrawer>
 
       {/* ===================================================================== */}
-      {/* Confirm Delete Modal */}
+      {/* Confirmações (UX-009 / UX-018): diálogos comuns no lugar do overlay próprio e da confirmação do navegador */}
       {/* ===================================================================== */}
-      {confirmDeleteId !== null && (
-        <div className="fixed inset-0 bg-slate-950/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-border w-full max-w-md p-6">
-            <div className="flex items-center gap-3 mb-4">
-              <AlertTriangle className="w-6 h-6 text-amber-500" />
-              <h2 className="text-base font-bold text-foreground">Confirmar Exclusão</h2>
-            </div>
-            <p className="text-sm text-muted-foreground mb-6">
-              Excluir o webhook <strong className="text-foreground">{confirmDelName}</strong>? Esta ação não pode ser desfeita.
-            </p>
-            <div className="flex justify-end gap-3">
-              <button onClick={() => setConfirmDeleteId(null)}
-                className="px-4 py-2 text-xs font-semibold border border-border rounded-lg hover:bg-slate-50">
-                Cancelar
-              </button>
-              <button onClick={handleDelete}
-                className="px-4 py-2 text-xs font-bold bg-danger hover:bg-danger/90 text-white rounded-lg">
-                Excluir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmDelete !== null}
+        variant="destructive"
+        title="Excluir webhook"
+        confirmLabel="Excluir webhook"
+        message={<>O webhook <strong>{confirmDelete?.name}</strong> será excluído e deixará de receber eventos.</>}
+        consequence="supportOnly"
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmRetryId !== null}
+        variant="default"
+        title="Reprocessar entrega"
+        confirmLabel="Reprocessar entrega"
+        cancelLabel="Voltar"
+        message={`A entrega ${confirmRetryId ?? ''} voltará para a fila e será enviada novamente em instantes.`}
+        onConfirm={() => (confirmRetryId !== null ? handleRetry(confirmRetryId) : undefined)}
+        onCancel={() => setConfirmRetryId(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmCancelId !== null}
+        variant="destructive"
+        title="Cancelar entrega"
+        confirmLabel="Cancelar entrega"
+        message={`A entrega ${confirmCancelId ?? ''} não será mais enviada (status ${statusLabel('entregaWebhook', 'CANCELED')}).`}
+        consequence="final"
+        onConfirm={() => (confirmCancelId !== null ? handleCancel(confirmCancelId) : undefined)}
+        onCancel={() => setConfirmCancelId(null)}
+      />
     </div>
   );
 };

@@ -142,6 +142,8 @@ export interface HttpDispatchResult {
   durationMs: number;
   retryAfterMs: number | null;
   errorMessage: string | null;
+  /** Destino recusado na conexão (DNS resolvido para endereço bloqueado): nada foi enviado. */
+  blockedTarget?: boolean;
 }
 
 export interface SendWebhookParams {

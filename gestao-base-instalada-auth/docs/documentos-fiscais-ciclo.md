@@ -75,8 +75,8 @@ Tamanho máximo: **10 MB** por arquivo.
 
 ### Armazenamento
 
-Implementado via `FileStorageService` (`backend/src/services/FileStorageService.ts`):
-- Backend padrão: **disco local** em `UPLOAD_DIR` (variável de ambiente, default `./uploads`)
+Implementado no .NET pela porta de armazenamento (`backend-dotnet/src/Shared/Techub.Core.Application/Storage/FileStorage.cs`) com o disco local (`Shared/Techub.Core.Api/Storage/LocalFileStorage.cs`):
+- Backend padrão: **disco local** em `UPLOAD_DIR` (variável de ambiente; em desenvolvimento `backend-dotnet/uploads` — ADR-043)
 - Subdiretório por entidade: `ciclo/<cicloId>/<uuid>.<ext>`
 - Swappável para S3 no futuro (mesma interface)
 

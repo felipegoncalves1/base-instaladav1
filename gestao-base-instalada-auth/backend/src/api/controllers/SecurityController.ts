@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import db from '../../config/db';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { AuditService } from '../../services/AuditService';
 
@@ -23,10 +23,12 @@ export class SecurityController {
       sendSuccess(res, {
         jwt_expiration_minutes: parseInt(result.jwt_expiration_minutes, 10),
         session_inactivity_minutes: parseInt(result.session_inactivity_minutes, 10),
-        enforce_strong_password: result.enforce_strong_password === 'true'
+        // Mesma leitura da troca de senha (PasswordChangeService.getPolicy): só "false" desliga.
+        // Antes `=== 'true'`: "1"/"TRUE" mostravam desligada uma política que estava valendo.
+        enforce_strong_password: String(result.enforce_strong_password) !== 'false'
       }, 'Parâmetros de segurança carregados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar parâmetros de segurança.');
+      sendServiceError(res, err, 'Erro ao carregar parâmetros de segurança.', 400);
     }
   }
 
@@ -72,7 +74,9 @@ export class SecurityController {
 
       await AuditService.log({
         actorUserId: actorId,
-        action: 'alteracao_papel_permissao',
+        // Mesmo padrão das outras configurações (alteracao_configuracao_smtp/_ldap).
+        // Antes gravava 'alteracao_papel_permissao', o nome da troca de perfil.
+        action: 'alteracao_configuracao_seguranca',
         entity: 'system_configs',
         result: 'SUCCESS',
         ipAddress: req.ip,
@@ -82,7 +86,7 @@ export class SecurityController {
 
       sendSuccess(res, null, 'Parâmetros de segurança atualizados com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar segurança.');
+      sendServiceError(res, err, 'Erro ao atualizar segurança.', 400);
     }
   }
 }

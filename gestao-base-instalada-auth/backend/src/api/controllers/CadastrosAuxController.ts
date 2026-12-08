@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { CadastrosAuxService } from '../../services/CadastrosAuxService';
 
 function parseId(raw: string): number {
@@ -24,8 +24,7 @@ function buId(req: AuthenticatedRequest): number {
 }
 
 function handleError(res: Response, err: any): void {
-  const status = err?.status ?? 500;
-  sendError(res, err.message || 'Erro interno.', null, status);
+  sendServiceError(res, err, 'Erro interno.');
 }
 
 // ─── Fabricantes ─────────────────────────────────────────────────────────────

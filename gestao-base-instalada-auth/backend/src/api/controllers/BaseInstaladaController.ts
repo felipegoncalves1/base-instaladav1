@@ -1,7 +1,9 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { BaseInstaladaService } from '../../services/BaseInstaladaService';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import db from '../../config/db';
+import { attachVersion } from '../../utils/concurrency';
 
 export class BaseInstaladaController {
   static async getProjectOverview(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -16,7 +18,7 @@ export class BaseInstaladaController {
       const data  = await BaseInstaladaService.getProjectOverview(projectId, buId, scope);
       sendSuccess(res, data, 'Overview do projeto carregado.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar overview do projeto.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao carregar overview do projeto.');
     }
   }
 
@@ -31,7 +33,7 @@ export class BaseInstaladaController {
       );
       sendSuccess(res, result, 'Projetos com equipamentos ativos.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar projetos.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar projetos.');
     }
   }
 
@@ -42,7 +44,8 @@ export class BaseInstaladaController {
       const {
         page, pageSize, search, status, situacao, status_operacional,
         ativo_id, cliente_id, projeto_id, contrato_id, localidade_id,
-        numero_serie, patrimonio, ciclo_codigo, data_inicio, data_fim, sort
+        numero_serie, patrimonio, ciclo_codigo, data_inicio, data_fim, sort,
+        nf_saida, nf_saida_serie, filial_id, chave_acesso,
       } = req.query as any;
 
       const result = await BaseInstaladaService.listCiclos(buId, scope, {
@@ -63,11 +66,16 @@ export class BaseInstaladaController {
         data_inicio,
         data_fim,
         sort,
+        // Filtros fiscais: existiam no service, mas não eram repassados
+        nf_saida,
+        nf_saida_serie,
+        filial_id: filial_id ? Number(filial_id) : undefined,
+        chave_acesso,
       });
 
       sendSuccess(res, result, 'Ciclos listados com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar ciclos.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar ciclos.');
     }
   }
 
@@ -78,9 +86,10 @@ export class BaseInstaladaController {
       const id = Number(req.params.id);
 
       const row = await BaseInstaladaService.getCicloById(id, buId, scope);
+      await attachVersion(db, 'base_instalada_ciclos', row as any); // versão para o conflito de edição
       sendSuccess(res, row, 'Ciclo encontrado.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao buscar ciclo.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao buscar ciclo.');
     }
   }
 
@@ -95,7 +104,7 @@ export class BaseInstaladaController {
       );
       sendSuccess(res, result, 'Ciclo criado com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao criar ciclo.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao criar ciclo.');
     }
   }
 
@@ -111,7 +120,7 @@ export class BaseInstaladaController {
       );
       sendSuccess(res, null, 'Ciclo atualizado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar ciclo.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao atualizar ciclo.');
     }
   }
 
@@ -127,7 +136,7 @@ export class BaseInstaladaController {
       );
       sendSuccess(res, null, 'Ciclo encerrado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao encerrar ciclo.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao encerrar ciclo.');
     }
   }
 
@@ -143,7 +152,7 @@ export class BaseInstaladaController {
       );
       sendSuccess(res, null, 'Ciclo cancelado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao cancelar ciclo.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao cancelar ciclo.');
     }
   }
 
@@ -160,7 +169,7 @@ export class BaseInstaladaController {
       });
       sendSuccess(res, result, 'Histórico do ciclo obtido com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao obter histórico.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao obter histórico.');
     }
   }
 
@@ -172,7 +181,7 @@ export class BaseInstaladaController {
       const result = await BaseInstaladaService.getTimeline(id, buId, scope);
       sendSuccess(res, result, 'Timeline do ciclo obtida com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao obter timeline.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao obter timeline.');
     }
   }
 
@@ -207,7 +216,7 @@ export class BaseInstaladaController {
 
       sendSuccess(res, result, 'Ativos com ciclos listados com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar ativos com ciclos.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar ativos com ciclos.');
     }
   }
 }

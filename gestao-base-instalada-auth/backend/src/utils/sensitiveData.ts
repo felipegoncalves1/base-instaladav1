@@ -37,6 +37,18 @@ function digitsOnly(value: string): string {
   return value.replace(/\D/g, '');
 }
 
+/** CPF, CNPJ e telefone formatados dentro de texto livre ("Contato (11) 98765-4321"). */
+const EMBEDDED_PII: Array<{ pattern: RegExp; tail: number }> = [
+  { pattern: /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, tail: 2 },
+  { pattern: /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, tail: 4 },
+  { pattern: /\(\d{2}\)\s?\d{4,5}-?\d{4}\b/g, tail: 2 },
+];
+
+/** Só dígitos e pontuação de documento/telefone — sem letras. */
+function looksNumeric(value: string): boolean {
+  return /^[\d\s().+\-/]+$/.test(value.trim());
+}
+
 function looksLikeCpf(value: string): boolean {
   return digitsOnly(value).length === 11;
 }
@@ -92,11 +104,16 @@ function maskStringValue(key: string, value: string): string {
     nextValue = maskEmail(nextValue);
   }
 
-  if (normalizedKey.includes('cpf') || looksLikeCpf(nextValue)) {
+  // Detecção pelo conteúdo só vale para texto numérico ("(11) 98765-4321",
+  // "123.456.789-09"): o código "BI-2026-000001" tem 10 dígitos e era mascarado
+  // como telefone na auditoria e nos eventos. Pelo nome do campo continua valendo.
+  const numeric = looksNumeric(nextValue);
+
+  if (normalizedKey.includes('cpf') || (numeric && looksLikeCpf(nextValue))) {
     return maskDigitsPreservingTail(nextValue, 2);
   }
 
-  if (normalizedKey.includes('cnpj') || looksLikeCnpj(nextValue)) {
+  if (normalizedKey.includes('cnpj') || (numeric && looksLikeCnpj(nextValue))) {
     return maskDigitsPreservingTail(nextValue, 4);
   }
 
@@ -104,15 +121,27 @@ function maskStringValue(key: string, value: string): string {
     normalizedKey.includes('telefone') ||
     normalizedKey.includes('phone') ||
     normalizedKey.includes('celular') ||
-    looksLikePhone(nextValue)
+    (numeric && looksLikePhone(nextValue))
   ) {
     return maskDigitsPreservingTail(nextValue, 2);
+  }
+
+  // Texto livre (com letras): mascara só o que tem formato inequívoco de documento ou telefone.
+  if (!numeric) {
+    for (const { pattern, tail } of EMBEDDED_PII) {
+      nextValue = nextValue.replace(pattern, (match) => maskDigitsPreservingTail(match, tail));
+    }
   }
 
   return nextValue;
 }
 
 function sanitizeValue(value: unknown, key = ''): unknown {
+  // Date é objeto sem chaves próprias: sem isto virava {} na auditoria e nos eventos.
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+
   if (Array.isArray(value)) {
     return value.map((item) => sanitizeValue(item, key));
   }
@@ -154,3 +183,14 @@ export function sanitizeHeaders(headers: Record<string, unknown> | undefined | n
 }
 
 export { MASKED_VALUE };
+
+/** Senha mascarada que as telas de configuração (SMTP/LDAP) recebem no lugar da gravada. */
+export const MASKED_SECRET_PLACEHOLDER = '********';
+
+/**
+ * Senha digitada na tela que pode ser usada como veio: texto não vazio e diferente do
+ * marcador "********". Vazia ou mascarada = usar a senha gravada.
+ */
+export function isUsableSubmittedSecret(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value !== MASKED_SECRET_PLACEHOLDER;
+}

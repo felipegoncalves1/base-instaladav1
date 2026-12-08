@@ -1,146 +1,41 @@
-# Política de Retenção de Dados
+# Política de retenção de dados técnicos (SQL Server)
 
-## Visão Geral
+> Reescrito na **B15 parte 2** (ADR-043). Substitui os comandos `retention:dry-run`/`retention:apply` do backend Node (desligado) pelo script
+> T-SQL [`backend-dotnet/docs/retencao.sql`](../backend-dotnet/docs/retencao.sql). As variáveis `RETENTION_*` do `.env` do Node não são lidas pelo
+> .NET: os prazos ficam no topo do script.
 
-A política de retenção define por quanto tempo dados técnicos e de auditoria são mantidos no banco. Por padrão está **desabilitada** (`RETENTION_ENABLED=false`) — nenhum dado é excluído automaticamente.
+## O que o script faz
 
-A retenção é **sempre manual e sob demanda**: requer variável de ambiente ativa **e** confirmação explícita na linha de comando.
+- **Por padrão só conta** (`@Executar = 0`): para cada tabela, o corte (hoje menos o prazo) e quantas linhas seriam apagadas. Nada é alterado.
+- Com `@Executar = 1`, apaga **em lotes** (`@Lote`, padrão 1000), uma transação por lote, **sem TRUNCATE e sem desligar FK** — como o Node.
+- Nunca toca em dados operacionais (empresas, usuários, clientes, projetos, contratos, ativos, ciclos, solicitações do OE, importações...).
 
----
+| Tabela | Prazo padrão | Regra no .NET | Diferença em relação ao Node |
+|---|---|---|---|
+| `webhook_delivery_attempts` | 30 dias | Tentativas das entregas **finais** (DELIVERED, CANCELED) | O Node apagava todas as tentativas antigas |
+| `webhook_deliveries` | 30 dias | Entregas **finais** (DELIVERED, CANCELED) sem tentativa restante | FAILED/DEAD_LETTER são as Pendências de integração (ABI-16) e PENDING/RETRY_SCHEDULED/IN_FLIGHT ainda vão ser enviadas: ficam |
+| `integration_logs` | 180 dias | Todos os anteriores ao corte | Igual |
+| `domain_events` | 365 dias | **Só contagem** | O Node apagava. No .NET é o outbox e a referência das respostas e lotes enviados ao OE (conciliação, estado diário) |
+| `audit_logs` | 365 dias | **Só contagem** | O Node apagava. No .NET é a trilha que alimenta o "Histórico de alterações" das telas |
+| `dead_letter_events` | — | Não existe no modelo do .NET | Opcional no Node |
 
-## Tabelas Elegíveis
+**Decisão pendente:** a retenção de `domain_events` e `audit_logs` depende de definição de negócio (LGPD, auditoria, prazo de consulta do histórico
+e das respostas ao OE). Até lá o script só informa o volume.
 
-Apenas dados técnicos/auditoria são elegíveis. **Dados operacionais nunca são excluídos.**
+## Como rodar
 
-| Tabela                    | Padrão | Variável de Ambiente                  | Descrição                          |
-|---------------------------|--------|---------------------------------------|------------------------------------|
-| `audit_logs`              | 365 d  | `RETENTION_AUDIT_LOGS_DAYS`           | Trilha de auditoria de usuários    |
-| `domain_events`           | 365 d  | `RETENTION_DOMAIN_EVENTS_DAYS`        | Eventos de domínio (negócio)       |
-| `integration_logs`        | 180 d  | `RETENTION_INTEGRATION_LOGS_DAYS`     | Logs de importação/integração      |
-| `webhook_deliveries`      | 30 d   | `RETENTION_WEBHOOK_DELIVERIES_DAYS`   | Entregas de webhook                |
-| `webhook_delivery_attempts` | 30 d | `RETENTION_WEBHOOK_ATTEMPTS_DAYS`     | Tentativas de entrega webhook      |
+1. Abra `backend-dotnet/docs/retencao.sql` no SSMS/Azure Data Studio conectado ao banco da Base Instalada (ou `sqlcmd -S <servidor> -E -d <banco>
+   -i backend-dotnet\docs\retencao.sql`). Ajuste os prazos no topo, se a política aprovada for outra.
+2. Rode como está (**só contagem**) e revise a tabela de resultado (`elegiveis`).
+3. Faça um backup completo ([backup-restore.md](backup-restore.md)).
+4. Troque `@Executar` para `1`, rode de novo e confira a coluna `apagadas`. Volte `@Executar` para `0` no arquivo.
 
-### Tabelas NUNCA elegíveis
+Permissões: `SELECT` nas tabelas para contar; `DELETE` nas três tabelas técnicas para aplicar. Os horários gravados são o horário de parede de São
+Paulo; o corte usa o relógio do servidor (com servidor em UTC, o corte anda até 3 horas — irrelevante para prazos em dias).
 
-Os seguintes dados **jamais** passam pela retenção:
+## Checklist antes de aplicar
 
-- `users`, `business_units`, `roles`, `permissions`, `role_permissions`
-- `clientes`, `projetos`, `contratos`, `localidades`, `filiais`
-- `ativos`, `base_instalada_ciclos`, `fabricantes`, `tecnologias`, `tipos_ativo`, `modelos_ativo`
-- `integration_imports`, `escopo_contratado_itens`
-- Qualquer configuração do sistema (SMTP, LDAP, segurança)
-
----
-
-## Configuração no `.env`
-
-```env
-# Retenção de dados (desabilitada por padrão)
-RETENTION_ENABLED=false
-
-# Dias de retenção por tabela (defaults seguros)
-RETENTION_AUDIT_LOGS_DAYS=365
-RETENTION_DOMAIN_EVENTS_DAYS=365
-RETENTION_INTEGRATION_LOGS_DAYS=180
-RETENTION_WEBHOOK_DELIVERIES_DAYS=30
-RETENTION_WEBHOOK_ATTEMPTS_DAYS=30
-
-# Tamanho dos lotes de exclusão (padrão: 1000)
-RETENTION_BATCH_SIZE=1000
-```
-
-> **Importante**: `RETENTION_ENABLED=false` (padrão) bloqueia completamente o `retention:apply`, mesmo com confirmação.
-
----
-
-## Comandos
-
-### Dry-run (leitura apenas)
-
-Exibe contagens sem modificar nenhum dado:
-
-```bash
-npm --prefix backend run retention:dry-run
-```
-
-Saída de exemplo:
-
-```
-  ┌─────────────────────────────────────────────────────────────┐
-  │  Tabela                    │  Dias  │  Corte             │  Elegíveis  │
-  ├─────────────────────────────────────────────────────────────┤
-  │  webhook_delivery_attempts  │   30   │  2026-05-20 09:00  │       1.234 │
-  │  webhook_deliveries         │   30   │  2026-05-20 09:00  │         456 │
-  │  integration_logs           │   90   │  2026-03-21 09:00  │      12.000 │
-  │  domain_events              │  180   │  2025-12-21 09:00  │       8.500 │
-  │  audit_logs                 │  365   │  2025-06-20 09:00  │      45.000 │
-  └─────────────────────────────────────────────────────────────┘
-```
-
-### Aplicar retenção
-
-Requer **dois** requisitos simultâneos:
-
-1. `RETENTION_ENABLED=true` no `.env`
-2. Flag `--confirm CONFIRMAR_RETENCAO` na linha de comando
-
-```bash
-npm --prefix backend run retention:apply -- --confirm CONFIRMAR_RETENCAO
-```
-
-**Nenhuma** dessas condições sozinha é suficiente. Isso previne execução acidental.
-
----
-
-## Comportamento Técnico
-
-- **Exclusão em lotes**: `RETENTION_BATCH_SIZE` registros por ciclo (padrão 1000; evita lock de tabela)
-- **Por data de criação**: campo `created_at` em todas as tabelas elegíveis
-- **Ordem de exclusão**: `webhook_delivery_attempts` antes de `webhook_deliveries` (segurança de FK futura)
-- **Sem TRUNCATE**: nunca usado; apenas `DELETE ... WHERE id IN (...)`
-- **Sem desabilitar FKs**: todas as constraints permanecem ativas
-- **Sem execução automática**: não há cron, scheduler ou trigger — sempre manual
-
----
-
-## Estimativa de Volume
-
-Para estimar o volume antes de aplicar, use o dry-run com o banco em produção:
-
-```bash
-# Veja o tamanho atual das tabelas elegíveis
-npm --prefix backend run db:performance-report
-```
-
----
-
-## Checklist antes de aplicar retenção
-
-Antes de executar `retention:apply` em produção, confirme:
-
-- [ ] Backup completo realizado (`npm --prefix backend run db:backup`)
-- [ ] Dry-run executado e volumes revisados (`npm --prefix backend run retention:dry-run`)
-- [ ] Volumes de exclusão estão dentro do esperado (sem surpresas)
-- [ ] Janela de manutenção acordada com o time (evitar horário de pico)
-- [ ] `RETENTION_ENABLED=true` definido no `.env` de forma temporária e controlada
-- [ ] Confirmação explícita preparada: `--confirm CONFIRMAR_RETENCAO`
-- [ ] Equipe ciente de que a operação é irreversível sem backup
-
----
-
-## Integração com Backup
-
-Recomendação antes de qualquer `retention:apply`:
-
-```bash
-# 1. Fazer backup completo
-npm --prefix backend run db:backup
-
-# 2. Verificar dry-run
-npm --prefix backend run retention:dry-run
-
-# 3. Aplicar (somente se volumes estiverem corretos)
-npm --prefix backend run retention:apply -- --confirm CONFIRMAR_RETENCAO
-```
-
-Consulte [backup-restore.md](backup-restore.md) para detalhes do backup.
+- [ ] Política aprovada (prazos) e o ambiente certo (`SELECT DB_NAME()`).
+- [ ] Backup completo feito e conferido (`RESTORE VERIFYONLY`).
+- [ ] Contagem revisada; nenhuma entrega em FAILED/DEAD_LETTER esperando tratamento nas Pendências de integração que deveria ter sido resolvida antes.
+- [ ] Execução fora do horário de pico (os lotes seguram bloqueios curtos nas tabelas de webhook).

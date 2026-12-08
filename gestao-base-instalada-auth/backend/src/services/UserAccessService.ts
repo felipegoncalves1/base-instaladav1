@@ -1,6 +1,14 @@
 import db from '../config/db';
+import { fieldError } from '../api/errors/AppError';
 import { AuditService } from './AuditService';
 import type { EffectivePermission } from './UserService';
+import {
+  ACCESS_FIELDS,
+  normalizeBuAccessConfigs,
+  projectAccessRows,
+  type AccessFieldNames,
+  type NormalizedBuAccess,
+} from './UserAdminRules';
 
 export interface ProjectInfo {
   id: number;
@@ -155,9 +163,47 @@ export class UserAccessService {
     };
   }
 
+  /**
+   * Confere no banco os alvos dos vínculos já normalizados: BU e perfil existem e
+   * não estão excluídos; no acesso restrito, ao menos um projeto, todos existentes
+   * e da mesma BU. Usado pelo PUT de acesso e pelo cadastro pelo administrador.
+   */
+  public static async assertAccessTargets(
+    configs: NormalizedBuAccess[],
+    fields: AccessFieldNames = ACCESS_FIELDS,
+  ): Promise<void> {
+    for (const config of configs) {
+      const bu = await db('business_units').where({ id: config.businessUnitId }).whereNull('deleted_at').first();
+      if (!bu) {
+        throw fieldError(fields.businessUnit, `Business Unit ${config.businessUnitId} não encontrada ou inativa.`);
+      }
+
+      const role = await db('roles').where({ id: config.roleId }).whereNull('deleted_at').first();
+      if (!role) {
+        throw fieldError(fields.role, `Papel ${config.roleId} não encontrado.`);
+      }
+
+      if (config.accessMode === 'PROJECT_RESTRICTED') {
+        if (config.projectIds.length === 0) {
+          throw fieldError(fields.projects, `Acesso restrito por projetos requer pelo menos um projeto para a BU "${bu.name}".`);
+        }
+
+        for (const projectId of config.projectIds) {
+          const project = await db('projetos').where({ id: projectId }).whereNull('deleted_at').first();
+          if (!project) {
+            throw fieldError(fields.projects, `Projeto ${projectId} não encontrado.`);
+          }
+          if (Number(project.business_unit_id) !== config.businessUnitId) {
+            throw fieldError(fields.projects, `Projeto ${projectId} não pertence à BU "${bu.name}". Operação cross-BU não permitida.`);
+          }
+        }
+      }
+    }
+  }
+
   public static async updateAccess(
     userId: number,
-    buConfigs: UpdateBuAccessInput[],
+    rawConfigs: unknown[],
     actorId: number,
     ip?: string,
     ua?: string
@@ -169,52 +215,11 @@ export class UserAccessService {
       throw err;
     }
 
-    // Validate no duplicate BU IDs
-    const payloadBuIds = buConfigs.map(c => c.businessUnitId);
-    if (new Set(payloadBuIds).size !== payloadBuIds.length) {
-      const err: any = new Error('Payload contém Business Units duplicadas.');
-      err.status = 400;
-      throw err;
-    }
-
-    // Validate all BUs, roles and projects upfront
-    for (const config of buConfigs) {
-      const bu = await db('business_units').where({ id: config.businessUnitId }).whereNull('deleted_at').first();
-      if (!bu) {
-        const err: any = new Error(`Business Unit ${config.businessUnitId} não encontrada ou inativa.`);
-        err.status = 400;
-        throw err;
-      }
-
-      const role = await db('roles').where({ id: config.roleId }).whereNull('deleted_at').first();
-      if (!role) {
-        const err: any = new Error(`Papel ${config.roleId} não encontrado.`);
-        err.status = 400;
-        throw err;
-      }
-
-      if (config.accessMode === 'PROJECT_RESTRICTED') {
-        if (!config.projectIds || config.projectIds.length === 0) {
-          const err: any = new Error(`Acesso restrito por projetos requer pelo menos um projeto para a BU "${bu.name}".`);
-          err.status = 400;
-          throw err;
-        }
-
-        for (const projectId of config.projectIds) {
-          const project = await db('projetos').where({ id: projectId }).whereNull('deleted_at').first();
-          if (!project) {
-            const err: any = new Error(`Projeto ${projectId} não encontrado.`);
-            err.status = 400;
-            throw err;
-          }
-          if (project.business_unit_id !== config.businessUnitId) {
-            const err: any = new Error(`Projeto ${projectId} não pertence à BU "${bu.name}". Operação cross-BU não permitida.`);
-            err.status = 400;
-            throw err;
-          }
-        }
-      }
-    }
+    // Formato (ids, modo de acesso da lista, projetos, BU repetida) e depois os alvos no banco.
+    // Antes: accessMode fora da lista gravava os projetos como PROJECT_RESTRICTED sem conferir,
+    // e businessUnitId/roleId ausentes faziam o Knex lançar "Undefined binding(s)…" (500).
+    const buConfigs = normalizeBuAccessConfigs(rawConfigs, { requireAccessMode: true });
+    await this.assertAccessTargets(buConfigs);
 
     // Current bindings — used to detect removed BUs and for audit
     const currentAssignments = await db('user_business_units')
@@ -223,7 +228,7 @@ export class UserAccessService {
       .select('id', 'business_unit_id', 'role_id');
 
     const now = new Date();
-    const ipNorm = AuditService.normalizeIp(ip);
+    const auditBase = { actorUserId: actorId, targetUserId: userId, result: 'SUCCESS' as const, ipAddress: ip, userAgent: ua };
 
     await db.transaction(async (trx) => {
       // ── Process each BU in payload ─────────────────────────────────────────
@@ -234,15 +239,14 @@ export class UserAccessService {
           .first();
 
         if (existing) {
-          if (existing.role_id !== config.roleId) {
+          if (Number(existing.role_id) !== config.roleId) {
             await trx('user_business_units').where({ id: existing.id }).update({ role_id: config.roleId });
-            await trx('audit_logs').insert({
-              actor_user_id: actorId, target_user_id: userId,
+            await AuditService.logWith(trx, {
+              ...auditBase,
               action: 'alteracao_papel_permissao', entity: 'user_business_units',
-              record_id: existing.id, result: 'SUCCESS',
-              ip_address: ipNorm, user_agent: ua || null,
-              old_values: JSON.stringify({ business_unit_id: config.businessUnitId, role_id: existing.role_id }),
-              new_values: JSON.stringify({ business_unit_id: config.businessUnitId, role_id: config.roleId }),
+              recordId: existing.id,
+              oldValues: { business_unit_id: config.businessUnitId, role_id: existing.role_id },
+              newValues: { business_unit_id: config.businessUnitId, role_id: config.roleId },
             });
           }
         } else {
@@ -251,12 +255,11 @@ export class UserAccessService {
             business_unit_id: config.businessUnitId,
             role_id: config.roleId,
           });
-          await trx('audit_logs').insert({
-            actor_user_id: actorId, target_user_id: userId,
+          await AuditService.logWith(trx, {
+            ...auditBase,
             action: 'alteracao_business_unit_autorizada', entity: 'user_business_units',
-            record_id: newId, result: 'SUCCESS',
-            ip_address: ipNorm, user_agent: ua || null,
-            new_values: JSON.stringify({ business_unit_id: config.businessUnitId, role_id: config.roleId }),
+            recordId: newId,
+            newValues: { business_unit_id: config.businessUnitId, role_id: config.roleId },
           });
         }
 
@@ -275,46 +278,25 @@ export class UserAccessService {
           .whereNull('deleted_at')
           .update({ deleted_at: now, ativo: false });
 
-        // Insert new entries
-        if (config.accessMode === 'GLOBAL_BU') {
-          await trx('user_project_access').insert({
-            user_id: userId,
-            business_unit_id: config.businessUnitId,
-            projeto_id: null,
-            access_type: 'GLOBAL_BU',
-            ativo: true,
-          });
-        } else {
-          const uniqueIds = [...new Set(config.projectIds)];
-          for (const pid of uniqueIds) {
-            await trx('user_project_access').insert({
-              user_id: userId,
-              business_unit_id: config.businessUnitId,
-              projeto_id: pid,
-              access_type: 'PROJECT_RESTRICTED',
-              ativo: true,
-            });
-          }
+        // Insert new entries (GLOBAL_BU: uma linha; PROJECT_RESTRICTED: uma por projeto)
+        for (const row of projectAccessRows(userId, [config])) {
+          await trx('user_project_access').insert(row);
         }
 
         // Audit scope change (only when it actually changed)
         if (oldMode !== null && oldMode !== config.accessMode) {
-          await trx('audit_logs').insert({
-            actor_user_id: actorId, target_user_id: userId,
+          await AuditService.logWith(trx, {
+            ...auditBase,
             action: 'alteracao_escopo_projeto', entity: 'user_project_access',
-            result: 'SUCCESS',
-            ip_address: ipNorm, user_agent: ua || null,
-            old_values: JSON.stringify({ business_unit_id: config.businessUnitId, access_mode: oldMode }),
-            new_values: JSON.stringify({ business_unit_id: config.businessUnitId, access_mode: config.accessMode, project_ids: config.projectIds }),
+            oldValues: { business_unit_id: config.businessUnitId, access_mode: oldMode },
+            newValues: { business_unit_id: config.businessUnitId, access_mode: config.accessMode, project_ids: config.projectIds },
           });
         } else if (oldMode === null) {
           // First-time explicit scope assignment
-          await trx('audit_logs').insert({
-            actor_user_id: actorId, target_user_id: userId,
+          await AuditService.logWith(trx, {
+            ...auditBase,
             action: 'definicao_escopo_projeto', entity: 'user_project_access',
-            result: 'SUCCESS',
-            ip_address: ipNorm, user_agent: ua || null,
-            new_values: JSON.stringify({ business_unit_id: config.businessUnitId, access_mode: config.accessMode, project_ids: config.projectIds }),
+            newValues: { business_unit_id: config.businessUnitId, access_mode: config.accessMode, project_ids: config.projectIds },
           });
         }
       }
@@ -322,18 +304,17 @@ export class UserAccessService {
       // ── Soft-delete removed BU bindings ────────────────────────────────────
       const keptBuIds = new Set(buConfigs.map(c => c.businessUnitId));
       for (const current of currentAssignments) {
-        if (!keptBuIds.has(current.business_unit_id)) {
+        if (!keptBuIds.has(Number(current.business_unit_id))) {
           await trx('user_business_units').where({ id: current.id }).update({ deleted_at: now });
           await trx('user_project_access')
             .where({ user_id: userId, business_unit_id: current.business_unit_id, ativo: true })
             .whereNull('deleted_at')
             .update({ deleted_at: now, ativo: false });
-          await trx('audit_logs').insert({
-            actor_user_id: actorId, target_user_id: userId,
+          await AuditService.logWith(trx, {
+            ...auditBase,
             action: 'remocao_business_unit', entity: 'user_business_units',
-            record_id: current.id, result: 'SUCCESS',
-            ip_address: ipNorm, user_agent: ua || null,
-            old_values: JSON.stringify({ business_unit_id: current.business_unit_id, role_id: current.role_id }),
+            recordId: current.id,
+            oldValues: { business_unit_id: current.business_unit_id, role_id: current.role_id },
           });
         }
       }

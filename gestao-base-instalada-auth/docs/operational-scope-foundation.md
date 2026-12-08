@@ -1,5 +1,7 @@
 # Fundacao de Escopo Operacional
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** o fundamento foi escrito para o backend Node (desligado). O conceito continua; desde o B04 a empresa e o Projeto ativos ficam na sessão do servidor (o cabeçalho `x-business-unit-id` não é mais lido) e a abrangência é explícita (AJ-USR-02). Os arquivos abaixo apontam para o .NET. Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md).
+
 ## Visao geral
 
 Esta fundacao prepara o backend para os futuros CRUDs operacionais sem alterar o fluxo atual de autenticacao, aprovacao, refresh token, selecao de Business Unit e `/auth/me`.
@@ -72,7 +74,7 @@ Essa regra deve ser revisada quando o escopo por projeto passar a ser obrigatori
 
 ## Como `getUserOperationalScope` funciona
 
-Arquivo: `backend/src/services/OperationalScopeService.ts`
+Arquivo (.NET): `backend-dotnet/src/Techub.BaseInstalada.Application/Acesso/OperationalScopeService.cs`
 
 Fluxo:
 
@@ -101,7 +103,7 @@ Retorno:
 
 ## Como `applyBusinessUnitScope` funciona
 
-Arquivo: `backend/src/services/OperationalQueryScopes.ts`
+Arquivo (.NET): filtro global de empresa do EF (`IBusinessUnitScoped` + `Shared/Techub.Core.Data/Interceptors/Interceptors.cs`) e `Application/Acesso/IsolamentoEmpresa.cs`
 
 Uso:
 
@@ -123,7 +125,7 @@ const query = applyBusinessUnitScope(db('clientes as c'), activeBusinessUnitId, 
 
 ## Como `applyProjectScope` funciona
 
-Arquivo: `backend/src/services/OperationalQueryScopes.ts`
+Arquivo (.NET): `backend-dotnet/src/Techub.BaseInstalada.Application/Acesso/AccessModels.cs` (`OperationalScopeExtensions`)
 
 Uso basico:
 
@@ -140,7 +142,7 @@ Regras:
 
 ## Como `requireOperationalPermission` deve ser usado
 
-Arquivo: `backend/src/api/middlewares/operationalAccessMiddleware.ts`
+Arquivo (.NET): `[RequirePermission]` em `backend-dotnet/src/Shared/Techub.Core.Api/Authorization/PermissionAuthorization.cs`
 
 Exemplos:
 
@@ -163,7 +165,7 @@ Comportamento:
 
 ## Como os futuros CRUDs devem validar entidades da mesma BU
 
-Arquivo: `backend/src/services/OperationalValidationService.ts`
+Arquivo (.NET): as validações ficam em cada service (ex.: `CicloService.ValidateEntitiesAsync`) e no isolamento por empresa
 
 Helpers disponiveis:
 

@@ -1,5 +1,7 @@
 # Domain Events — Arquitetura
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** escrito para o backend Node (desligado). Os conceitos valem para o .NET (`DomainEventService`, evento gravado na mesma transação da operação desde o B10 — ADR-037). Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../../backend-dotnet/docs/mapa-node-dotnet.md).
+
 ## 1. Objetivo
 
 Os eventos de domínio registram **fatos de negócio** ocorridos no sistema Base Instalada. São a fonte oficial para rastreabilidade operacional e futura distribuição a sistemas externos (Webhook Dispatcher, Middleware, BI, ERP).
@@ -119,7 +121,7 @@ Todo evento persiste o envelope completo em `payload_json`:
 
 ## 5. Catálogo oficial de eventos
 
-O catálogo completo está em `src/services/DomainEventCatalog.ts`.
+O catálogo completo está em `backend-dotnet/src/Techub.BaseInstalada.Application/Eventos/DomainEventCatalog.json` (a fonte desde o B07; 59 tipos no B15).
 
 ### Integração — Escopo Contratado
 

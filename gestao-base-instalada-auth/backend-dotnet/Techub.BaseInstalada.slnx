@@ -1,0 +1,36 @@
+<Solution>
+  <Folder Name="/0 - Apps/">
+    <Project Path="src/Techub.BaseInstalada.Api/Techub.BaseInstalada.Api.csproj" />
+    <Project Path="src/Techub.BaseInstalada.Worker/Techub.BaseInstalada.Worker.csproj" />
+  </Folder>
+  <Folder Name="/1 - Application/">
+    <Project Path="src/Techub.BaseInstalada.Application/Techub.BaseInstalada.Application.csproj" />
+  </Folder>
+  <Folder Name="/2 - Domain/">
+    <Project Path="src/Techub.BaseInstalada.Domain/Techub.BaseInstalada.Domain.csproj" />
+  </Folder>
+  <Folder Name="/3 - Infra/" />
+  <Folder Name="/3 - Infra/3.1 - Data/">
+    <Project Path="src/Techub.BaseInstalada.Data/Techub.BaseInstalada.Data.csproj" />
+  </Folder>
+  <Folder Name="/4 - QA/">
+    <Project Path="tests/Techub.BaseInstalada.Domain.Tests/Techub.BaseInstalada.Domain.Tests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.Application.Tests/Techub.BaseInstalada.Application.Tests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.Data.Tests/Techub.BaseInstalada.Data.Tests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.Api.Tests/Techub.BaseInstalada.Api.Tests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.ArchitectureTests/Techub.BaseInstalada.ArchitectureTests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.Worker.Tests/Techub.BaseInstalada.Worker.Tests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.DataLoad.Tests/Techub.BaseInstalada.DataLoad.Tests.csproj" />
+    <Project Path="tests/Techub.BaseInstalada.SqlServer.Tests/Techub.BaseInstalada.SqlServer.Tests.csproj" />
+  </Folder>
+  <Folder Name="/5 - Tools/">
+    <Project Path="tools/Techub.BaseInstalada.DataLoad/Techub.BaseInstalada.DataLoad.csproj" />
+    <Project Path="tools/Techub.BaseInstalada.Smoke/Techub.BaseInstalada.Smoke.csproj" />
+  </Folder>
+  <Folder Name="/Shared/">
+    <Project Path="src/Shared/Techub.Core.Domain/Techub.Core.Domain.csproj" />
+    <Project Path="src/Shared/Techub.Core.Application/Techub.Core.Application.csproj" />
+    <Project Path="src/Shared/Techub.Core.Data/Techub.Core.Data.csproj" />
+    <Project Path="src/Shared/Techub.Core.Api/Techub.Core.Api.csproj" />
+  </Folder>
+</Solution>

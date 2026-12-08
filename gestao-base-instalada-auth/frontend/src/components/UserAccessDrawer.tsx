@@ -1,21 +1,38 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useId, useMemo } from 'react';
 import { AppDrawer } from './AppDrawer';
+import { ConfirmDialog } from './ConfirmDialog';
 import api from '../services/api';
+import { adminGlobalService } from '../services/adminGlobalService';
 import { SkeletonUserAccessCard } from './ui/SkeletonForm';
 import { SearchableSelect } from './SearchableSelect';
 import {
-  Plus, X, ChevronDown, ChevronRight, Search, Globe, Lock, AlertTriangle, Check
-} from 'lucide-react';
+  Badge,
+  Button,
+  DialogCancelButton,
+  ErrorState,
+  ErrorSummary,
+  Field,
+  FormAlert,
+  IconButton,
+  Input,
+  Select,
+  notify,
+  type ErrorSummaryItem,
+} from './ui';
+import { authTypeLabel } from '../utils/enumLabels';
+import { statusOptions } from '../utils/statusRegistry';
+import { Check, ChevronDown, ChevronRight, Globe, Lock, Plus, Search, Trash2, X } from 'lucide-react';
+import { ABRANGENCIA_TEXTS, type AccessMode } from './abrangenciaTexts';
 
-// ─── Types ───────────────────────────────────────────────────────────────────
+// ─── Tipos compartilhados (também usados pelo ApprovalUserDrawer) ────────────
 
-interface ProjectInfo {
+export interface ProjectInfo {
   id: number;
   codigo_projeto: string;
   nome_projeto: string;
 }
 
-interface PermissionSummaryRow {
+export interface PermissionSummaryRow {
   module_name: string;
   description: string | null;
   can_create: boolean;
@@ -24,13 +41,15 @@ interface PermissionSummaryRow {
   can_delete: boolean;
 }
 
-type AccessMode = 'GLOBAL_BU' | 'PROJECT_RESTRICTED';
+export { ABRANGENCIA_TEXTS, type AccessMode };
 
-interface LocalBuConfig {
+/** Vínculo com uma empresa em edição (estado local até salvar). */
+export interface BuAccessConfig {
   businessUnitId: number;
   businessUnitName: string;
   roleId: number;
-  accessMode: AccessMode;
+  /** null = vínculo atual sem abrangência (não dá acesso a nenhum Projeto; o administrador precisa escolher). */
+  accessMode: AccessMode | null;
   projectIds: number[];
   projects: ProjectInfo[];
   permissionsSummary: PermissionSummaryRow[];
@@ -38,7 +57,12 @@ interface LocalBuConfig {
   projectSearch: string;
   projectResults: ProjectInfo[];
   loadingProjects: boolean;
+  /** Já houve uma busca de projetos com o texto atual. */
+  searchedProjects?: boolean;
 }
+
+export interface RoleOption { id: number; name: string }
+export interface BusinessUnitOption { id: number; name: string; code?: string }
 
 interface AccessPayload {
   user: {
@@ -54,65 +78,95 @@ interface AccessPayload {
     businessUnitName: string;
     roleId: number;
     roleName: string;
-    accessMode: AccessMode;
+    accessMode: AccessMode | null;
     projectIds: number[];
     projects: ProjectInfo[];
     permissionsSummary: PermissionSummaryRow[];
   }>;
-  availableRoles: Array<{ id: number; name: string }>;
-  availableBusinessUnits: Array<{ id: number; name: string; code: string }>;
+  availableRoles: RoleOption[];
+  availableBusinessUnits: BusinessUnitOption[];
 }
 
-interface Props {
-  userId: number | null;
-  onClose: () => void;
-  onSaved: () => void;
-  showToast: (type: 'success' | 'error' | 'info', message: string) => void;
-}
-
-// ─── Permission CRUD Summary ──────────────────────────────────────────────────
-
-const CRUD_LABELS = ['C', 'R', 'U', 'D'] as const;
-const MODULE_LABELS: Record<string, string> = {
+export const MODULE_LABELS: Record<string, string> = {
   dashboard: 'Dashboard', base_instalada: 'Base Instalada', ativos: 'Ativos',
-  projetos: 'Projetos', contratos: 'Contratos', clientes: 'Clientes',
+  projetos: 'Projetos', contratos: 'Contratos', clientes: 'Clientes', vinculos_clientes: 'Vínculos de Clientes', ativos_reversao_baixa: 'Reversão da baixa de Ativos', solicitacoes_oe: 'Solicitações do OE',
   fabricantes: 'Fabricantes', tecnologias: 'Tecnologias', tipos_ativo: 'Tipos de Ativo',
-  modelos_ativo: 'Modelos de Ativo', usuarios: 'Usuários', papeis_permissoes: 'Papéis e Permissões',
-  business_units: 'Business Units', smtp: 'E-mail/SMTP', auditoria: 'Auditoria',
-  seguranca: 'Segurança', configuracoes_ldap: 'Autenticação AD', aprovacao_usuarios: 'Aprovação Usuários',
+  modelos_ativo: 'Modelos de Ativo', usuarios: 'Usuários', papeis_permissoes: 'Perfis e Permissões',
+  smtp: 'E-mail/SMTP', auditoria: 'Auditoria',
+  seguranca: 'Segurança/Sessão', configuracoes_ldap: 'Autenticação de rede (AD)', aprovacao_usuarios: 'Aprovação de Usuários',
 };
 
-const CrudSummary: React.FC<{ permissions: PermissionSummaryRow[] }> = ({ permissions }) => {
+export function newBuAccessConfig(partial: Pick<BuAccessConfig, 'businessUnitId' | 'businessUnitName' | 'roleId' | 'accessMode'> & Partial<BuAccessConfig>): BuAccessConfig {
+  return {
+    projectIds: [],
+    projects: [],
+    permissionsSummary: [],
+    showCrud: false,
+    projectSearch: '',
+    projectResults: [],
+    loadingProjects: false,
+    searchedProjects: false,
+    ...partial,
+  };
+}
+
+/** Representação estável dos vínculos (para saber se houve alteração). */
+export function serializeBuAccess(configs: BuAccessConfig[]): string {
+  return JSON.stringify(
+    configs
+      .map(c => ({
+        bu: c.businessUnitId,
+        role: c.roleId,
+        mode: c.accessMode,
+        projects: [...c.projectIds].sort((a, b) => a - b),
+      }))
+      .sort((a, b) => a.bu - b.bu),
+  );
+}
+
+// ─── Resumo de permissões herdadas ───────────────────────────────────────────
+
+const CRUD_COLUMNS = ['Criar', 'Ler', 'Editar', 'Excluir'] as const;
+
+export const CrudSummary: React.FC<{ permissions: PermissionSummaryRow[]; roleName: string }> = ({ permissions, roleName }) => {
   const active = permissions.filter(p => p.can_create || p.can_read || p.can_update || p.can_delete);
   if (active.length === 0) {
-    return <p className="text-[10px] text-muted-foreground italic">Nenhuma permissão concedida para este papel.</p>;
+    return <p className="text-xs text-slate-600">Nenhuma permissão concedida para este perfil.</p>;
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[10px] border-collapse min-w-[320px]">
-        <thead>
-          <tr className="bg-[#f9fafb]">
-            <th className="px-2 py-1.5 text-left font-bold text-muted-foreground uppercase tracking-wider border border-border">Módulo</th>
-            {CRUD_LABELS.map(l => (
-              <th key={l} className="px-2 py-1.5 text-center font-bold text-muted-foreground uppercase tracking-wider border border-border w-8">{l}</th>
+    <div className="overflow-x-auto rounded-lg border border-slate-200">
+      <table className="w-full min-w-[22rem] border-collapse text-xs">
+        <caption className="sr-only">Permissões herdadas do perfil {roleName}</caption>
+        <thead className="bg-slate-50">
+          <tr>
+            <th scope="col" className="border-b border-slate-200 px-3 py-2 text-left font-semibold text-slate-700">Módulo</th>
+            {CRUD_COLUMNS.map(label => (
+              <th key={label} scope="col" className="w-16 border-b border-slate-200 px-2 py-2 text-center font-semibold text-slate-700">{label}</th>
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody className="divide-y divide-slate-100">
           {permissions.map(p => {
             const flags = [p.can_create, p.can_read, p.can_update, p.can_delete];
-            const hasAny = flags.some(Boolean);
+            const label = MODULE_LABELS[p.module_name] || p.module_name;
             return (
-              <tr key={p.module_name} className={hasAny ? '' : 'opacity-40'}>
-                <td className="px-2 py-1 text-foreground font-medium border border-border truncate max-w-[120px]" title={MODULE_LABELS[p.module_name] || p.module_name}>
-                  {MODULE_LABELS[p.module_name] || p.module_name}
-                </td>
+              <tr key={p.module_name} className={flags.some(Boolean) ? undefined : 'text-slate-600'}>
+                <th scope="row" className="max-w-[12rem] truncate px-3 py-1.5 text-left font-medium text-slate-800" title={label}>
+                  {label}
+                </th>
                 {flags.map((flag, i) => (
-                  <td key={i} className="px-2 py-1 text-center border border-border">
-                    {flag
-                      ? <Check className="w-3 h-3 text-green-600 mx-auto" />
-                      : <span className="text-muted-foreground">–</span>
-                    }
+                  <td key={CRUD_COLUMNS[i]} className="px-2 py-1.5 text-center">
+                    {flag ? (
+                      <>
+                        <Check className="mx-auto h-3.5 w-3.5 text-slate-800" aria-hidden="true" />
+                        <span className="sr-only">Sim</span>
+                      </>
+                    ) : (
+                      <>
+                        <span aria-hidden="true" className="text-slate-500">–</span>
+                        <span className="sr-only">Não</span>
+                      </>
+                    )}
                   </td>
                 ))}
               </tr>
@@ -124,44 +178,442 @@ const CrudSummary: React.FC<{ permissions: PermissionSummaryRow[] }> = ({ permis
   );
 };
 
-// ─── Main Component ───────────────────────────────────────────────────────────
+// ─── Cartão de vínculo com uma empresa ───────────────────────────────────────
 
-export const UserAccessDrawer: React.FC<Props> = ({ userId, onClose, onSaved, showToast }) => {
+export interface BuAccessCardProps {
+  config: BuAccessConfig;
+  roles: RoleOption[];
+  /** Só leitura (ex.: aprovador sem permissão de edição). */
+  readOnly?: boolean;
+  /** Erro de validação do vínculo (ex.: acesso por projetos sem projeto). */
+  error?: string;
+  /** Id do campo de busca de projetos (para o resumo de erros focar). */
+  searchInputId?: string;
+  onPatch: (patch: Partial<BuAccessConfig>) => void;
+  onRoleChange: (roleId: number) => void;
+  onRemove: () => void;
+  onSearchProjects: () => void;
+}
+
+export const BuAccessCard: React.FC<BuAccessCardProps> = ({
+  config,
+  roles,
+  readOnly = false,
+  error,
+  searchInputId,
+  onPatch,
+  onRoleChange,
+  onRemove,
+  onSearchProjects,
+}) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const roleName = roles.find(r => r.id === config.roleId)?.name || `Perfil ${config.roleId}`;
+  const crudId = `bu-${uid}-permissoes`;
+  const warningId = `bu-${uid}-aviso`;
+  const isRestricted = config.accessMode === 'PROJECT_RESTRICTED';
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-200">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          {isRestricted
+            ? <Lock className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+            : <Globe className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />}
+          <span className="truncate text-sm font-semibold text-slate-900" title={config.businessUnitName}>
+            {config.businessUnitName}
+          </span>
+          <Badge tone="neutral">{roleName}</Badge>
+        </div>
+        {!readOnly && (
+          <IconButton
+            label={`Remover acesso à empresa ${config.businessUnitName}`}
+            icon={<X />}
+            size="sm"
+            onClick={onRemove}
+          />
+        )}
+      </div>
+
+      <div className="space-y-4 p-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <Field label="Perfil" disabled={readOnly}>
+            <SearchableSelect
+              portal
+              value={String(config.roleId)}
+              onChange={v => { if (v) onRoleChange(parseInt(v, 10)); }}
+              options={roles.map(r => ({ value: String(r.id), label: r.name }))}
+              clearable={false}
+              disabled={readOnly}
+            />
+          </Field>
+
+          <fieldset className="min-w-0">
+            <legend className="text-sm font-medium text-slate-700">{ABRANGENCIA_TEXTS.legenda}</legend>
+            <div className="mt-2.5 flex flex-wrap gap-x-5 gap-y-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+                <input
+                  type="radio"
+                  name={`escopo-${uid}`}
+                  value="GLOBAL_BU"
+                  checked={config.accessMode === 'GLOBAL_BU'}
+                  onChange={() => onPatch({ accessMode: 'GLOBAL_BU', projectIds: [], projects: [], projectResults: [], searchedProjects: false })}
+                  disabled={readOnly}
+                  className="h-4 w-4 accent-primary"
+                />
+                {ABRANGENCIA_TEXTS.todos}
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+                <input
+                  type="radio"
+                  name={`escopo-${uid}`}
+                  value="PROJECT_RESTRICTED"
+                  checked={isRestricted}
+                  onChange={() => onPatch({ accessMode: 'PROJECT_RESTRICTED' })}
+                  disabled={readOnly}
+                  className="h-4 w-4 accent-primary"
+                />
+                {ABRANGENCIA_TEXTS.selecionados}
+              </label>
+            </div>
+            {config.accessMode === null && (
+              <p className="mt-2 text-xs font-medium text-warning-fg">{ABRANGENCIA_TEXTS.indefinida}</p>
+            )}
+          </fieldset>
+        </div>
+
+        {isRestricted && (
+          <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-sm font-medium text-slate-800">{ABRANGENCIA_TEXTS.selecionados} — {config.businessUnitName}</p>
+
+            {!readOnly && (
+              <div className="flex items-start gap-2">
+                <Field
+                  id={searchInputId}
+                  label={`Buscar projetos da empresa ${config.businessUnitName}`}
+                  hideLabel
+                  className="flex-1"
+                >
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                    <Input
+                      type="text"
+                      value={config.projectSearch}
+                      onChange={e => onPatch({ projectSearch: e.target.value, searchedProjects: false })}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          onSearchProjects();
+                        }
+                      }}
+                      placeholder="Buscar projetos..."
+                      className="pl-9"
+                      aria-describedby={config.projects.length === 0 ? warningId : undefined}
+                    />
+                  </div>
+                </Field>
+                <Button
+                  variant="secondary"
+                  leftIcon={<Search className="h-4 w-4" aria-hidden="true" />}
+                  loading={config.loadingProjects}
+                  onClick={onSearchProjects}
+                >
+                  Buscar
+                </Button>
+              </div>
+            )}
+
+            {config.projectResults.length > 0 && (
+              <ul
+                aria-label="Projetos encontrados"
+                className="max-h-36 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 bg-white"
+              >
+                {config.projectResults.map(p => {
+                  const alreadyAdded = config.projectIds.includes(p.id);
+                  return (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        disabled={alreadyAdded}
+                        onClick={() => {
+                          if (alreadyAdded) return;
+                          onPatch({
+                            projectIds: [...config.projectIds, p.id],
+                            projects: [...config.projects, p],
+                            projectSearch: '',
+                            projectResults: [],
+                            searchedProjects: false,
+                          });
+                        }}
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-500"
+                      >
+                        <span className="truncate font-medium">{p.nome_projeto}</span>
+                        <span className="shrink-0 text-xs text-slate-600">
+                          {p.codigo_projeto}{alreadyAdded ? ' · já adicionado' : ''}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {config.searchedProjects && config.projectResults.length === 0 && !config.loadingProjects && (
+              <p className="text-center text-xs text-slate-600">Nenhum projeto encontrado para esta empresa.</p>
+            )}
+
+            {config.projects.length === 0 ? (
+              <p className="text-center text-xs text-slate-600">
+                Nenhum projeto selecionado. Busque e adicione projetos desta empresa.
+              </p>
+            ) : (
+              <ul aria-label={`Projetos selecionados na empresa ${config.businessUnitName}`} className="max-h-44 space-y-1.5 overflow-y-auto">
+                {config.projects.map(p => (
+                  <li key={p.id} className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-sm">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Check className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
+                      <span className="truncate font-medium text-slate-800">{p.nome_projeto}</span>
+                      <span className="shrink-0 text-xs text-slate-600">{p.codigo_projeto}</span>
+                    </span>
+                    {!readOnly && (
+                      <IconButton
+                        label={`Remover projeto ${p.nome_projeto}`}
+                        icon={<X />}
+                        size="sm"
+                        onClick={() => onPatch({
+                          projectIds: config.projectIds.filter(id => id !== p.id),
+                          projects: config.projects.filter(pr => pr.id !== p.id),
+                        })}
+                      />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {config.projects.length === 0 && (
+              <p
+                id={warningId}
+                className={error ? 'text-xs font-medium text-danger-fg' : 'text-xs font-medium text-warning-fg'}
+              >
+                {error ?? 'Pelo menos um projeto deve ser selecionado para salvar.'}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="border-t border-slate-200 pt-3">
+          <button
+            type="button"
+            aria-expanded={config.showCrud}
+            aria-controls={crudId}
+            onClick={() => onPatch({ showCrud: !config.showCrud })}
+            className="inline-flex items-center gap-1.5 rounded text-sm font-medium text-slate-700 hover:text-slate-900"
+          >
+            {config.showCrud
+              ? <ChevronDown className="h-4 w-4" aria-hidden="true" />
+              : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
+            <span>Permissões herdadas do perfil ({roleName})</span>
+          </button>
+          {config.showCrud && (
+            <div id={crudId} className="mt-2 space-y-2">
+              <p className="text-xs text-slate-600">As permissões são configuradas em Perfis e Permissões, não nesta tela.</p>
+              <CrudSummary permissions={config.permissionsSummary} roleName={roleName} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── Formulário de novo vínculo ──────────────────────────────────────────────
+
+export interface AddBuFormProps {
+  businessUnits: BusinessUnitOption[];
+  roles: RoleOption[];
+  onAdd: (businessUnitId: number, roleId: number, mode: AccessMode) => void | Promise<void>;
+  onCancel: () => void;
+}
+
+export const AddBuForm: React.FC<AddBuFormProps> = ({ businessUnits, roles, onAdd, onCancel }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const [buId, setBuId] = useState('');
+  const [roleId, setRoleId] = useState('');
+  // AJ-USR-02: a abrangência é sempre uma escolha explícita — nada vem marcado.
+  const [mode, setMode] = useState<AccessMode | null>(null);
+  const [errors, setErrors] = useState<{ bu?: string; role?: string; mode?: string }>({});
+  const [adding, setAdding] = useState(false);
+
+  const submit = async () => {
+    const next = {
+      bu: buId ? undefined : 'Selecione a empresa.',
+      role: roleId ? undefined : 'Selecione o perfil.',
+      mode: mode ? undefined : ABRANGENCIA_TEXTS.obrigatoria,
+    };
+    setErrors(next);
+    if (next.bu || next.role || !mode) return;
+    setAdding(true);
+    try {
+      await onAdd(parseInt(buId, 10), parseInt(roleId, 10), mode);
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+      <p className="text-sm font-semibold text-slate-800">Vincular nova empresa</p>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <Field label="Empresa" required error={errors.bu}>
+          <SearchableSelect
+            portal
+            value={buId}
+            onChange={v => { setBuId(v); setErrors(e => ({ ...e, bu: undefined })); }}
+            options={businessUnits.map(b => ({ value: String(b.id), label: b.name }))}
+            placeholder="Selecione a empresa"
+            clearable={false}
+            noResultsText="Nenhuma empresa disponível"
+          />
+        </Field>
+        <Field label="Perfil" required error={errors.role}>
+          <SearchableSelect
+            portal
+            value={roleId}
+            onChange={v => { setRoleId(v); setErrors(e => ({ ...e, role: undefined })); }}
+            options={roles.map(r => ({ value: String(r.id), label: r.name }))}
+            placeholder="Selecione o perfil"
+            clearable={false}
+            noResultsText="Nenhum perfil encontrado"
+          />
+        </Field>
+      </div>
+      <fieldset aria-describedby={errors.mode ? `novo-escopo-${uid}-erro` : undefined}>
+        <legend className="text-sm font-medium text-slate-700">{ABRANGENCIA_TEXTS.legenda} <span className="text-danger-fg" aria-hidden="true">*</span></legend>
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+            <input type="radio" name={`novo-escopo-${uid}`} value="GLOBAL_BU" checked={mode === 'GLOBAL_BU'} onChange={() => { setMode('GLOBAL_BU'); setErrors(e => ({ ...e, mode: undefined })); }} className="h-4 w-4 accent-primary" />
+            {ABRANGENCIA_TEXTS.todos}
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-800">
+            <input type="radio" name={`novo-escopo-${uid}`} value="PROJECT_RESTRICTED" checked={mode === 'PROJECT_RESTRICTED'} onChange={() => { setMode('PROJECT_RESTRICTED'); setErrors(e => ({ ...e, mode: undefined })); }} className="h-4 w-4 accent-primary" />
+            {ABRANGENCIA_TEXTS.selecionados}
+          </label>
+        </div>
+        {errors.mode && <p id={`novo-escopo-${uid}-erro`} role="alert" className="mt-1 text-xs font-medium text-danger-fg">{errors.mode}</p>}
+      </fieldset>
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onCancel}>Cancelar</Button>
+        <Button variant="secondary" size="sm" loading={adding} onClick={submit}>Vincular empresa</Button>
+      </div>
+    </div>
+  );
+};
+
+// ─── Gerenciar conta ─────────────────────────────────────────────────────────
+
+type SectionKey = 'profile' | 'status' | 'access' | 'globalAdmin';
+
+const SECTION_LABELS: Record<SectionKey, string> = {
+  profile: 'Dados do usuário',
+  status: 'Status de acesso',
+  access: 'Acesso por empresa',
+  globalAdmin: 'Administrador global',
+};
+
+const SECTION_DEFAULT_ERRORS: Record<SectionKey, string> = {
+  profile: 'Erro ao salvar dados.',
+  status: 'Erro ao salvar status.',
+  access: 'Erro ao salvar acessos.',
+  globalAdmin: 'Erro ao alterar o privilégio de administrador global.',
+};
+
+interface ProfileValues {
+  name: string;
+  email: string;
+  login: string;
+  department: string;
+  position: string;
+}
+
+type ProfileErrors = Partial<Record<keyof ProfileValues, string>>;
+
+const EMPTY_PROFILE: ProfileValues = { name: '', email: '', login: '', department: '', position: '' };
+
+const FIELD_IDS: Record<keyof ProfileValues, string> = {
+  name: 'gerenciar-conta-nome',
+  email: 'gerenciar-conta-email',
+  login: 'gerenciar-conta-login',
+  department: 'gerenciar-conta-departamento',
+  position: 'gerenciar-conta-cargo',
+};
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const SELF_ACCOUNT_MESSAGE = 'Você não pode excluir ou bloquear a própria conta.';
+
+const projectSearchId = (businessUnitId: number) => `gerenciar-conta-bu-${businessUnitId}-projetos`;
+
+const sameProfile = (a: ProfileValues, b: ProfileValues) =>
+  (Object.keys(a) as (keyof ProfileValues)[]).every(k => a[k] === b[k]);
+
+interface Props {
+  userId: number | null;
+  /** Id do usuário logado: impede excluir ou bloquear a própria conta (D-12). */
+  currentUserId?: number | null;
+  /**
+   * Quem está editando é administrador global (AJ-USR-01): mostra o campo "Administrador global" (concessão e retirada do privilégio,
+   * só por ele).
+   */
+  canManageGlobalAdmin?: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}
+
+const UnsavedMarker: React.FC<{ show: boolean }> = ({ show }) =>
+  show ? <Badge tone="warning">Alterações não salvas</Badge> : null;
+
+export const UserAccessDrawer: React.FC<Props> = ({ userId, currentUserId = null, canManageGlobalAdmin = false, onClose, onSaved }) => {
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [savingStatus, setSavingStatus] = useState(false);
-
   const [accessData, setAccessData] = useState<AccessPayload | null>(null);
 
-  // Local copies for editing
-  const [buConfigs, setBuConfigs] = useState<LocalBuConfig[]>([]);
-  const [editName, setEditName] = useState('');
-  const [editEmail, setEditEmail] = useState('');
-  const [editLogin, setEditLogin] = useState('');
-  const [editDepartment, setEditDepartment] = useState('');
-  const [editPosition, setEditPosition] = useState('');
-  const [editStatus, setEditStatus] = useState('');
+  // Valores editados × valores salvos (para saber o que mudou em cada seção)
+  const [profile, setProfile] = useState<ProfileValues>(EMPTY_PROFILE);
+  const [baseProfile, setBaseProfile] = useState<ProfileValues>(EMPTY_PROFILE);
+  const [status, setStatus] = useState('');
+  const [baseStatus, setBaseStatus] = useState('');
+  const [buConfigs, setBuConfigs] = useState<BuAccessConfig[]>([]);
+  const [baseAccessKey, setBaseAccessKey] = useState('[]');
+  const [globalAdmin, setGlobalAdmin] = useState(false);
+  const [baseGlobalAdmin, setBaseGlobalAdmin] = useState(false);
 
-  // Add-BU form
+  const [profileErrors, setProfileErrors] = useState<ProfileErrors>({});
+  const [accessErrors, setAccessErrors] = useState<Record<number, string>>({});
+  const [sectionErrors, setSectionErrors] = useState<Partial<Record<SectionKey, string>>>({});
+
   const [showAddBu, setShowAddBu] = useState(false);
-  const [addBuId, setAddBuId] = useState('');
-  const [addRoleId, setAddRoleId] = useState('');
-  const [addAccessMode, setAddAccessMode] = useState<AccessMode>('GLOBAL_BU');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
-  // Role permissions cache: roleId → permissions
+  // Cache de permissões por perfil: roleId → permissões
   const [rolePermsCache, setRolePermsCache] = useState<Record<number, PermissionSummaryRow[]>>({});
 
-  const loadAccess = useCallback(async () => {
+  const loadAccess = useCallback(async (silent = false) => {
     if (!userId) return;
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+      setAccessData(null);
+    }
+    setLoadError(null);
     try {
       const res = await api.get(`/v1/admin/users/${userId}/access`);
       const data: AccessPayload = res.data.data;
-      setAccessData(data);
 
-      // Initialize local BU configs
-      setBuConfigs(data.businessUnits.map(bu => ({
+      // Departamento e cargo vêm do detalhe do usuário
+      const detailRes = await api.get(`/users/${userId}`);
+      const detail = detailRes.data.data || {};
+
+      const configs = data.businessUnits.map(bu => newBuAccessConfig({
         businessUnitId: bu.businessUnitId,
         businessUnitName: bu.businessUnitName,
         roleId: bu.roleId,
@@ -169,36 +621,42 @@ export const UserAccessDrawer: React.FC<Props> = ({ userId, onClose, onSaved, sh
         projectIds: bu.projectIds,
         projects: bu.projects,
         permissionsSummary: bu.permissionsSummary,
-        showCrud: false,
-        projectSearch: '',
-        projectResults: [],
-        loadingProjects: false,
-      })));
+      }));
+      const nextProfile: ProfileValues = {
+        name: data.user.name || '',
+        email: data.user.email || '',
+        login: data.user.login || '',
+        department: detail.department || '',
+        position: detail.position || '',
+      };
 
-      setEditName(data.user.name || '');
-      setEditEmail(data.user.email || '');
-      setEditLogin(data.user.login || '');
-      setEditDepartment('');
-      setEditPosition('');
-      setEditStatus(data.user.status);
-
-      // Load full user details for department/position
-      const detailRes = await api.get(`/users/${userId}`);
-      const detail = detailRes.data.data;
-      setEditDepartment(detail.department || '');
-      setEditPosition(detail.position || '');
+      setAccessData(data);
+      setBuConfigs(configs);
+      setBaseAccessKey(serializeBuAccess(configs));
+      setProfile(nextProfile);
+      setBaseProfile(nextProfile);
+      setStatus(data.user.status);
+      setBaseStatus(data.user.status);
+      setGlobalAdmin(!!detail.isGlobalAdmin);
+      setBaseGlobalAdmin(!!detail.isGlobalAdmin);
+      setProfileErrors({});
+      setAccessErrors({});
+      setSectionErrors({});
     } catch (err: any) {
-      showToast('error', err.response?.data?.error || 'Erro ao carregar dados do usuário.');
+      // Atualização silenciosa depois de salvar: mantém o que está na tela
+      if (!silent) setLoadError(err.response?.data?.error || 'Erro ao carregar dados do usuário.');
     } finally {
       setLoading(false);
     }
-  }, [userId, showToast]);
+  }, [userId]);
 
   useEffect(() => {
+    setShowAddBu(false);
+    setConfirmDeleteOpen(false);
     if (userId) loadAccess();
   }, [userId, loadAccess]);
 
-  // ── Role permissions lazy loading ──────────────────────────────────────────
+  // ── Permissões do perfil (carregadas sob demanda) ─────────────────────────
 
   const fetchRolePermissions = useCallback(async (roleId: number): Promise<PermissionSummaryRow[]> => {
     if (rolePermsCache[roleId]) return rolePermsCache[roleId];
@@ -219,592 +677,450 @@ export const UserAccessDrawer: React.FC<Props> = ({ userId, onClose, onSaved, sh
     }
   }, [rolePermsCache]);
 
-  // ── BU config mutations ────────────────────────────────────────────────────
+  // ── Edição ─────────────────────────────────────────────────────────────────
 
-  const updateBuConfig = (idx: number, patch: Partial<LocalBuConfig>) => {
-    setBuConfigs(prev => prev.map((c, i) => i === idx ? { ...c, ...patch } : c));
+  const setProfileField = (key: keyof ProfileValues, value: string) => {
+    setProfile(prev => ({ ...prev, [key]: value }));
+    setProfileErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev));
   };
 
-  const handleRoleChange = async (idx: number, newRoleId: number) => {
-    const perms = await fetchRolePermissions(newRoleId);
-    const roleName = accessData?.availableRoles.find(r => r.id === newRoleId)?.name || '';
-    updateBuConfig(idx, { roleId: newRoleId, permissionsSummary: perms });
-    // Update roleName display if needed — we store it locally
-    setBuConfigs(prev => prev.map((c, i) => i === idx ? { ...c, roleId: newRoleId, permissionsSummary: perms, businessUnitName: c.businessUnitName } : c));
-    void roleName; // display is derived from accessData.availableRoles
+  const patchBu = (businessUnitId: number, patch: Partial<BuAccessConfig>) => {
+    setBuConfigs(prev => prev.map(c => (c.businessUnitId === businessUnitId ? { ...c, ...patch } : c)));
+    if ('accessMode' in patch || 'projectIds' in patch) {
+      setAccessErrors(prev => {
+        if (!prev[businessUnitId]) return prev;
+        const next = { ...prev };
+        delete next[businessUnitId];
+        return next;
+      });
+    }
   };
 
-  const handleAccessModeChange = (idx: number, mode: AccessMode) => {
-    updateBuConfig(idx, {
-      accessMode: mode,
-      projectIds: mode === 'GLOBAL_BU' ? [] : buConfigs[idx].projectIds,
-      projects: mode === 'GLOBAL_BU' ? [] : buConfigs[idx].projects,
-    });
+  const handleRoleChange = async (businessUnitId: number, roleId: number) => {
+    patchBu(businessUnitId, { roleId });
+    const perms = await fetchRolePermissions(roleId);
+    patchBu(businessUnitId, { permissionsSummary: perms });
   };
 
-  const handleSearchProjects = async (idx: number) => {
-    const config = buConfigs[idx];
-    updateBuConfig(idx, { loadingProjects: true, projectResults: [] });
+  const handleSearchProjects = async (businessUnitId: number) => {
+    const config = buConfigs.find(c => c.businessUnitId === businessUnitId);
+    if (!config) return;
+    patchBu(businessUnitId, { loadingProjects: true, projectResults: [] });
     try {
-      const res = await api.get(`/v1/admin/projects-by-bu/${config.businessUnitId}`, {
+      const res = await api.get(`/v1/admin/projects-by-bu/${businessUnitId}`, {
         params: { search: config.projectSearch || undefined },
       });
-      updateBuConfig(idx, { projectResults: res.data.data || [], loadingProjects: false });
+      patchBu(businessUnitId, { projectResults: res.data.data || [], loadingProjects: false, searchedProjects: true });
     } catch {
-      updateBuConfig(idx, { loadingProjects: false, projectResults: [] });
-      showToast('error', 'Erro ao buscar projetos.');
+      patchBu(businessUnitId, { loadingProjects: false, projectResults: [] });
+      notify.error('Erro ao buscar projetos.');
     }
   };
 
-  const handleAddProject = (idx: number, project: ProjectInfo) => {
-    const config = buConfigs[idx];
-    if (config.projectIds.includes(project.id)) return;
-    updateBuConfig(idx, {
-      projectIds: [...config.projectIds, project.id],
-      projects: [...config.projects, project],
-      projectSearch: '',
-      projectResults: [],
+  const handleRemoveBu = (businessUnitId: number) => {
+    setBuConfigs(prev => prev.filter(c => c.businessUnitId !== businessUnitId));
+    setAccessErrors(prev => {
+      const next = { ...prev };
+      delete next[businessUnitId];
+      return next;
     });
   };
 
-  const handleRemoveProject = (idx: number, projectId: number) => {
-    const config = buConfigs[idx];
-    updateBuConfig(idx, {
-      projectIds: config.projectIds.filter(id => id !== projectId),
-      projects: config.projects.filter(p => p.id !== projectId),
-    });
-  };
-
-  const handleRemoveBu = (idx: number) => {
-    setBuConfigs(prev => prev.filter((_, i) => i !== idx));
-  };
-
-  const handleAddBu = async () => {
-    if (!addBuId || !addRoleId) {
-      showToast('error', 'Selecione uma Business Unit e um Papel.');
-      return;
-    }
-    const buIdNum = parseInt(addBuId, 10);
-    const roleIdNum = parseInt(addRoleId, 10);
-
-    if (buConfigs.some(c => c.businessUnitId === buIdNum)) {
-      showToast('error', 'Esta Business Unit já está vinculada.');
-      return;
-    }
-
-    const bu = accessData?.availableBusinessUnits.find(b => b.id === buIdNum);
-    const perms = await fetchRolePermissions(roleIdNum);
-
-    setBuConfigs(prev => [...prev, {
-      businessUnitId: buIdNum,
-      businessUnitName: bu?.name || String(buIdNum),
-      roleId: roleIdNum,
-      accessMode: addAccessMode,
-      projectIds: [],
-      projects: [],
+  const handleAddBu = async (businessUnitId: number, roleId: number, mode: AccessMode) => {
+    if (buConfigs.some(c => c.businessUnitId === businessUnitId)) return;
+    const bu = accessData?.availableBusinessUnits.find(b => b.id === businessUnitId);
+    const perms = await fetchRolePermissions(roleId);
+    setBuConfigs(prev => [...prev, newBuAccessConfig({
+      businessUnitId,
+      businessUnitName: bu?.name || String(businessUnitId),
+      roleId,
+      accessMode: mode,
       permissionsSummary: perms,
-      showCrud: false,
-      projectSearch: '',
-      projectResults: [],
-      loadingProjects: false,
-    }]);
-
-    setAddBuId('');
-    setAddRoleId('');
-    setAddAccessMode('GLOBAL_BU');
+    })]);
     setShowAddBu(false);
   };
 
-  // ── Save handlers ──────────────────────────────────────────────────────────
+  // ── O que mudou ───────────────────────────────────────────────────────────
 
-  const handleSaveProfile = async () => {
-    if (!userId) return;
-    const isAd = accessData?.user.auth_type === 'ad';
+  const accessKey = useMemo(() => serializeBuAccess(buConfigs), [buConfigs]);
+  const dirty: Record<SectionKey, boolean> = {
+    profile: !!accessData && !sameProfile(profile, baseProfile),
+    status: !!accessData && status !== baseStatus,
+    access: !!accessData && accessKey !== baseAccessKey,
+    globalAdmin: !!accessData && canManageGlobalAdmin && globalAdmin !== baseGlobalAdmin,
+  };
+  const isDirty = dirty.profile || dirty.status || dirty.access || dirty.globalAdmin;
 
-    if (!isAd && (!editName || !editEmail || !editLogin)) {
-      showToast('error', 'Nome, e-mail e login são obrigatórios.');
+  const isAd = accessData?.user.auth_type === 'ad';
+  const isSelf = currentUserId !== null && userId !== null && Number(currentUserId) === Number(userId);
+
+  const validationSummary: ErrorSummaryItem[] = [
+    ...(Object.keys(FIELD_IDS) as (keyof ProfileValues)[])
+      .filter(k => profileErrors[k])
+      .map(k => ({ fieldId: FIELD_IDS[k], message: profileErrors[k]! })),
+    ...buConfigs
+      .filter(c => accessErrors[c.businessUnitId])
+      .map(c => ({ fieldId: projectSearchId(c.businessUnitId), message: accessErrors[c.businessUnitId] })),
+  ];
+
+  const validate = (sections: SectionKey[]): ErrorSummaryItem[] => {
+    const nextProfileErrors: ProfileErrors = {};
+    if (sections.includes('profile') && !isAd) {
+      if (!profile.name.trim()) nextProfileErrors.name = 'Nome é obrigatório.';
+      if (!profile.email.trim()) nextProfileErrors.email = 'E-mail é obrigatório.';
+      else if (!EMAIL_PATTERN.test(profile.email.trim())) nextProfileErrors.email = 'Informe um e-mail válido.';
+      if (!profile.login.trim()) nextProfileErrors.login = 'Login é obrigatório.';
+    }
+    const nextAccessErrors: Record<number, string> = {};
+    if (sections.includes('access')) {
+      for (const c of buConfigs) {
+        // AJ-USR-02: a abrangência é obrigatória; em "Projetos selecionados", ao menos um Projeto.
+        if (c.accessMode === null) nextAccessErrors[c.businessUnitId] = `${ABRANGENCIA_TEXTS.obrigatoria} (${c.businessUnitName})`;
+        else if (c.accessMode === 'PROJECT_RESTRICTED' && c.projectIds.length === 0) {
+          nextAccessErrors[c.businessUnitId] = `${ABRANGENCIA_TEXTS.semProjeto} (${c.businessUnitName})`;
+        }
+      }
+    }
+    setProfileErrors(nextProfileErrors);
+    setAccessErrors(nextAccessErrors);
+    return [
+      ...(Object.keys(FIELD_IDS) as (keyof ProfileValues)[])
+        .filter(k => nextProfileErrors[k])
+        .map(k => ({ fieldId: FIELD_IDS[k], message: nextProfileErrors[k]! })),
+      ...buConfigs
+        .filter(c => nextAccessErrors[c.businessUnitId])
+        .map(c => ({ fieldId: projectSearchId(c.businessUnitId), message: nextAccessErrors[c.businessUnitId] })),
+    ];
+  };
+
+  // ── Salvar alterações (UX-016 / D-11) ─────────────────────────────────────
+  // Chama, em sequência, os salvamentos existentes apenas das seções alteradas.
+
+  const handleSaveAll = async () => {
+    if (!userId || !accessData || saving) return;
+    const sections = (['profile', 'status', 'access', 'globalAdmin'] as SectionKey[]).filter(s => dirty[s]);
+    if (sections.length === 0) return;
+
+    const problems = validate(sections);
+    if (problems.length > 0) {
+      const firstId = problems[0].fieldId;
+      setTimeout(() => { if (firstId) document.getElementById(firstId)?.focus(); }, 0);
       return;
     }
 
-    setSavingProfile(true);
-    try {
-      // AD users: only department and position are editable
-      const payload = isAd
-        ? { department: editDepartment || null, position: editPosition || null }
-        : { name: editName, email: editEmail, login: editLogin, department: editDepartment || null, position: editPosition || null };
+    const profileSnapshot = profile;
+    const statusSnapshot = status;
+    const accessSnapshot = accessKey;
+    const globalAdminSnapshot = globalAdmin;
+    const failed: Partial<Record<SectionKey, string>> = {};
+    const saved: SectionKey[] = [];
 
-      await api.patch(`/users/${userId}`, payload);
-      showToast('success', 'Dados do usuário atualizados.');
-      await loadAccess();
-    } catch (err: any) {
-      showToast('error', err.response?.data?.error || 'Erro ao salvar dados.');
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleSaveStatus = async () => {
-    if (!userId) return;
-    setSavingStatus(true);
-    try {
-      await api.patch(`/users/${userId}/status`, { status: editStatus });
-      showToast('success', 'Status atualizado com sucesso.');
-      await loadAccess();
-      onSaved();
-    } catch (err: any) {
-      showToast('error', err.response?.data?.error || 'Erro ao salvar status.');
-    } finally {
-      setSavingStatus(false);
-    }
-  };
-
-  const handleSaveAccess = async () => {
-    if (!userId) return;
-
-    // Validate PROJECT_RESTRICTED configs have projects
-    for (const config of buConfigs) {
-      if (config.accessMode === 'PROJECT_RESTRICTED' && config.projectIds.length === 0) {
-        showToast('error', `Acesso por projetos requer pelo menos 1 projeto em "${config.businessUnitName}".`);
-        return;
+    setSaving(true);
+    setSectionErrors({});
+    for (const section of sections) {
+      try {
+        if (section === 'profile') {
+          // Usuário de rede (AD): só departamento e cargo são editáveis
+          const payload = isAd
+            ? { department: profile.department || null, position: profile.position || null }
+            : {
+              name: profile.name.trim(),
+              email: profile.email.trim(),
+              login: profile.login.trim(),
+              department: profile.department || null,
+              position: profile.position || null,
+            };
+          await api.patch(`/users/${userId}`, payload);
+        } else if (section === 'status') {
+          await api.patch(`/users/${userId}/status`, { status });
+        } else if (section === 'globalAdmin') {
+          await adminGlobalService.definir(userId, globalAdmin);
+        } else {
+          await api.put(`/v1/admin/users/${userId}/access`, {
+            businessUnits: buConfigs.map(c => ({
+              businessUnitId: c.businessUnitId,
+              roleId: c.roleId,
+              accessMode: c.accessMode,
+              projectIds: c.projectIds,
+            })),
+          });
+        }
+        saved.push(section);
+      } catch (err: any) {
+        failed[section] = err.response?.data?.error || SECTION_DEFAULT_ERRORS[section];
       }
     }
 
-    setSaving(true);
-    try {
-      await api.put(`/v1/admin/users/${userId}/access`, {
-        businessUnits: buConfigs.map(c => ({
-          businessUnitId: c.businessUnitId,
-          roleId: c.roleId,
-          accessMode: c.accessMode,
-          projectIds: c.projectIds,
-        })),
-      });
-      showToast('success', 'Acessos do usuário atualizados com sucesso.');
-      await loadAccess();
-      onSaved();
+    if (saved.includes('profile')) setBaseProfile(profileSnapshot);
+    if (saved.includes('status')) setBaseStatus(statusSnapshot);
+    if (saved.includes('access')) setBaseAccessKey(accessSnapshot);
+    if (saved.includes('globalAdmin')) setBaseGlobalAdmin(globalAdminSnapshot);
+    setSectionErrors(failed);
+    setSaving(false);
 
-      // Show reminder if user edited their own access
-      // (actorId comparison not available on frontend — show generic reminder)
-    } catch (err: any) {
-      showToast('error', err.response?.data?.error || 'Erro ao salvar acessos.');
-    } finally {
-      setSaving(false);
+    if (saved.length > 0) onSaved();
+
+    const failedSections = sections.filter(s => failed[s]);
+    if (failedSections.length === 0) {
+      notify.success('Alterações salvas com sucesso.');
+      await loadAccess(true);
+    } else {
+      const names = failedSections.map(s => `"${SECTION_LABELS[s]}"`).join(', ');
+      notify.error(
+        failedSections.length === 1 ? `Não foi possível salvar a seção ${names}.` : `Não foi possível salvar as seções ${names}.`,
+        { description: saved.length > 0 ? 'As demais alterações foram salvas.' : undefined },
+      );
     }
   };
 
+  // ── Excluir usuário ───────────────────────────────────────────────────────
+
   const handleDelete = async () => {
-    if (!userId || !accessData) return;
-    if (!window.confirm(`Confirma exclusão do usuário "${accessData.user.name}"?`)) return;
+    if (!userId || !accessData || isSelf) return;
     try {
       await api.delete(`/users/${userId}`);
-      showToast('success', 'Usuário excluído com sucesso.');
+      notify.success('Usuário excluído com sucesso.');
+      setConfirmDeleteOpen(false);
       onSaved();
       onClose();
     } catch (err: any) {
-      showToast('error', err.response?.data?.error || 'Erro ao excluir usuário.');
+      setConfirmDeleteOpen(false);
+      notify.error(err.response?.data?.error || 'Erro ao excluir usuário.');
     }
   };
 
-  // ── Derived values ────────────────────────────────────────────────────────
-
-  const availableBusToAdd = accessData?.availableBusinessUnits.filter(
-    b => !buConfigs.some(c => c.businessUnitId === b.id)
-  ) || [];
-
   // ── Render ────────────────────────────────────────────────────────────────
 
+  const availableBusToAdd = accessData?.availableBusinessUnits.filter(
+    b => !buConfigs.some(c => c.businessUnitId === b.id),
+  ) || [];
+
   const isOpen = userId !== null;
+  const selfNoteId = 'gerenciar-conta-propria';
+
+  const sectionAlert = (section: SectionKey) => sectionErrors[section] ? (
+    <FormAlert>
+      Não foi possível salvar "{SECTION_LABELS[section]}": {sectionErrors[section]}
+    </FormAlert>
+  ) : null;
+
+  const profileField = (key: keyof ProfileValues, label: string, type: 'text' | 'email' = 'text', adLocked = false, className?: string) => {
+    const locked = adLocked && isAd;
+    return (
+      <Field
+        id={FIELD_IDS[key]}
+        label={label}
+        required={adLocked && !isAd}
+        error={profileErrors[key]}
+        description={locked ? 'Gerenciado pelo Active Directory.' : undefined}
+        className={className}
+      >
+        <Input
+          type={type}
+          value={profile[key]}
+          disabled={locked}
+          onChange={e => { if (!locked) setProfileField(key, e.target.value); }}
+        />
+      </Field>
+    );
+  };
 
   return (
-    <AppDrawer
-      open={isOpen}
-      onClose={onClose}
-      title={accessData ? `Gerenciar Conta: ${accessData.user.name}` : 'Gerenciar Conta'}
-      description={accessData ? `${accessData.user.auth_type === 'ad' ? 'AD / LDAP' : 'Manual'} · ${accessData.user.login}` : undefined}
-      size="xl"
-      footer={
-        <div className="flex items-center justify-between w-full">
-          <button
-            type="button"
-            onClick={handleDelete}
-            disabled={saving}
-            className="text-danger hover:text-danger/80 text-xs font-semibold transition-colors disabled:opacity-40"
-          >
-            Excluir usuário
-          </button>
-          <div className="flex items-center space-x-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="bg-white border border-border text-foreground hover:bg-[#f9fafb] px-4 py-2 rounded-lg text-xs font-semibold"
+    <>
+      <AppDrawer
+        open={isOpen}
+        onClose={onClose}
+        isDirty={isDirty}
+        title={accessData ? `Gerenciar conta: ${accessData.user.name}` : 'Gerenciar conta'}
+        description={accessData ? `${authTypeLabel(accessData.user.auth_type)} · ${accessData.user.login}` : undefined}
+        size="xl"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <Button
+              variant="secondary"
+              leftIcon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+              onClick={() => setConfirmDeleteOpen(true)}
+              disabled={saving || !accessData || isSelf}
+              aria-describedby={isSelf ? selfNoteId : undefined}
             >
-              Fechar
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveAccess}
-              disabled={saving || loading}
-              className="bg-primary hover:bg-primary/95 text-white px-4 py-2 rounded-lg text-xs font-bold shadow-sm disabled:opacity-50 flex items-center space-x-1.5"
-            >
-              {saving && <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />}
-              <span>Salvar Acessos</span>
-            </button>
+              Excluir usuário
+            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <DialogCancelButton disabled={saving}>Fechar</DialogCancelButton>
+              <Button
+                onClick={handleSaveAll}
+                disabled={!isDirty || loading || !accessData}
+                loading={saving}
+                loadingText="Salvando..."
+              >
+                Salvar alterações
+              </Button>
+            </div>
           </div>
-        </div>
-      }
-    >
-      {loading ? (
-        <SkeletonUserAccessCard />
-      ) : !accessData ? null : (
-        <div className="space-y-5">
-          {/* ── AD notice ─────────────────────────────────────────────────── */}
-          {accessData.user.auth_type === 'ad' && (
-            <div className="flex items-start space-x-2 p-3 bg-blue-50 border border-blue-200 rounded-lg">
-              <AlertTriangle className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
-              <p className="text-[10px] text-blue-700 font-medium">
-                Usuário autenticado via AD. Nome, e-mail e login são gerenciados pelo Active Directory e não podem ser alterados aqui.
+        }
+      >
+        {loading ? (
+          <SkeletonUserAccessCard />
+        ) : loadError ? (
+          <ErrorState
+            title="Não foi possível carregar os dados do usuário."
+            description={loadError}
+            onRetry={() => loadAccess()}
+          />
+        ) : !accessData ? null : (
+          <div className="space-y-5">
+            <ErrorSummary errors={validationSummary} />
+
+            {isSelf && (
+              <FormAlert tone="info">
+                <span id={selfNoteId}>Esta é a sua conta. {SELF_ACCOUNT_MESSAGE}</span>
+              </FormAlert>
+            )}
+
+            {isAd && (
+              <FormAlert tone="info">
+                Usuário de rede (AD). Nome, e-mail e login são gerenciados pelo Active Directory e não podem ser alterados aqui.
                 Departamento e cargo podem ser editados normalmente.
-              </p>
-            </div>
-          )}
+              </FormAlert>
+            )}
 
-          {/* ── Dados do usuário ────────────────────────────────────────────── */}
-          <section className="space-y-3 border border-border rounded-lg p-4 bg-[#f9fafb]">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold text-foreground">Dados do Usuário</h4>
-              <button
-                type="button"
-                onClick={handleSaveProfile}
-                disabled={savingProfile}
-                className="text-xs font-semibold text-primary hover:text-primary/80 flex items-center space-x-1 disabled:opacity-50"
+            {/* ── Dados do usuário ── */}
+            <section aria-labelledby="gerenciar-conta-dados" className="space-y-4 rounded-lg border border-slate-200 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="gerenciar-conta-dados" className="text-base font-semibold text-slate-900">Dados do usuário</h3>
+                <UnsavedMarker show={dirty.profile} />
+              </div>
+              {sectionAlert('profile')}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {profileField('name', 'Nome', 'text', true)}
+                {profileField('email', 'E-mail', 'email', true)}
+                {profileField('login', 'Login', 'text', true)}
+                {profileField('department', 'Departamento')}
+                {profileField('position', 'Cargo / Função', 'text', false, 'md:col-span-2')}
+              </div>
+            </section>
+
+            {/* ── Status de acesso ── */}
+            <section aria-labelledby="gerenciar-conta-status" className="space-y-3 rounded-lg border border-slate-200 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="gerenciar-conta-status" className="text-base font-semibold text-slate-900">Status de acesso</h3>
+                <UnsavedMarker show={dirty.status} />
+              </div>
+              {sectionAlert('status')}
+              <Field
+                label="Status da conta"
+                hideLabel
+                description={isSelf ? SELF_ACCOUNT_MESSAGE : undefined}
               >
-                {savingProfile && <div className="w-3 h-3 border-2 border-primary border-t-transparent rounded-full animate-spin" />}
-                <span>Salvar Dados</span>
-              </button>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {/* Nome, e-mail e login: editáveis apenas para usuários locais */}
-              {[
-                { label: 'Nome', value: editName, setter: setEditName, type: 'text', adLocked: true },
-                { label: 'E-mail', value: editEmail, setter: setEditEmail, type: 'email', adLocked: true },
-                { label: 'Login', value: editLogin, setter: setEditLogin, type: 'text', adLocked: true },
-                { label: 'Departamento', value: editDepartment, setter: setEditDepartment, type: 'text', adLocked: false },
-              ].map(({ label, value, setter, type, adLocked }) => {
-                const isLocked = adLocked && accessData.user.auth_type === 'ad';
-                return (
-                  <div key={label} className="space-y-1">
-                    <label className="text-[10px] font-bold text-foreground block">{label}</label>
-                    <input
-                      type={type}
-                      value={value}
-                      disabled={isLocked}
-                      onChange={e => !isLocked && setter(e.target.value)}
-                      title={isLocked ? 'Gerenciado pelo Active Directory' : undefined}
-                      className={`w-full text-xs font-medium border border-border rounded-lg px-3 py-2 text-foreground focus:ring-1 focus:ring-primary ${isLocked ? 'bg-[#f3f4f6] text-muted-foreground cursor-not-allowed' : 'bg-white'}`}
-                    />
-                  </div>
-                );
-              })}
-              <div className="space-y-1 md:col-span-2">
-                <label className="text-[10px] font-bold text-foreground block">Cargo / Função</label>
-                <input
-                  type="text"
-                  value={editPosition}
-                  onChange={e => setEditPosition(e.target.value)}
-                  className="w-full text-xs font-medium border border-border rounded-lg px-3 py-2 bg-white text-foreground focus:ring-1 focus:ring-primary"
+                <Select
+                  value={status}
+                  onChange={e => setStatus(e.target.value)}
+                  disabled={isSelf}
+                  options={statusOptions('usuario', ['ATIVO', 'BLOQUEADO', 'INATIVO', 'PENDENTE'])}
                 />
+              </Field>
+            </section>
+
+            {/* ── Administrador global (AJ-USR-01): só quem é administrador global vê e altera ── */}
+            {canManageGlobalAdmin && (
+              <section aria-labelledby="gerenciar-conta-admin-global" className="space-y-3 rounded-lg border border-slate-200 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 id="gerenciar-conta-admin-global" className="text-base font-semibold text-slate-900">Privilégio de administrador global</h3>
+                  <UnsavedMarker show={dirty.globalAdmin} />
+                </div>
+                {sectionAlert('globalAdmin')}
+                <div className="flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                  <input
+                    id="gerenciar-conta-admin-global-campo"
+                    type="checkbox"
+                    checked={globalAdmin}
+                    onChange={e => setGlobalAdmin(e.target.checked)}
+                    aria-describedby="gerenciar-conta-admin-global-ajuda"
+                    className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-primary"
+                  />
+                  <div className="min-w-0">
+                    <label htmlFor="gerenciar-conta-admin-global-campo" className="cursor-pointer text-sm font-medium text-slate-800">
+                      Administrador global
+                    </label>
+                    <p id="gerenciar-conta-admin-global-ajuda" className="mt-0.5 text-xs text-slate-600">
+                      Todas as permissões de todos os módulos, em qualquer empresa, sem vínculo, e a manutenção das empresas. Não dispensa as
+                      regras de negócio nem a escolha da empresa. O último administrador global ativo não pode perder o privilégio.
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* ── Acesso por empresa ── */}
+            <section aria-labelledby="gerenciar-conta-acessos" className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 id="gerenciar-conta-acessos" className="text-base font-semibold text-slate-900">Acesso por empresa</h3>
+                  <UnsavedMarker show={dirty.access} />
+                </div>
+                {availableBusToAdd.length > 0 && !showAddBu && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}
+                    onClick={() => setShowAddBu(true)}
+                  >
+                    Adicionar empresa
+                  </Button>
+                )}
               </div>
-            </div>
-          </section>
+              {sectionAlert('access')}
 
-          {/* ── Status de Acesso ───────────────────────────────────────────── */}
-          <section className="space-y-2 border border-border rounded-lg p-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold text-foreground">Status de Acesso</h4>
-              <button
-                type="button"
-                onClick={handleSaveStatus}
-                disabled={savingStatus}
-                className="text-xs font-semibold text-primary hover:text-primary/80 flex items-center space-x-1 disabled:opacity-50"
-              >
-                {savingStatus && <div className="w-3 h-3 border-2 border-primary border-t-transparent rounded-full animate-spin" />}
-                <span>Salvar Status</span>
-              </button>
-            </div>
-            <select
-              value={editStatus}
-              onChange={e => setEditStatus(e.target.value)}
-              className="w-full text-xs font-medium border border-border rounded-lg px-3 py-2 bg-white text-foreground focus:ring-1 focus:ring-primary"
-            >
-              <option value="ATIVO">Ativo</option>
-              <option value="BLOQUEADO">Bloqueado</option>
-              <option value="INATIVO">Inativo</option>
-              <option value="PENDENTE">Pendente</option>
-            </select>
-          </section>
-
-          {/* ── Acesso por Business Unit ───────────────────────────────────── */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between border-b border-border pb-2">
-              <h4 className="text-xs font-bold text-foreground">Acesso por Business Unit</h4>
-              {availableBusToAdd.length > 0 && !showAddBu && (
-                <button
-                  type="button"
-                  onClick={() => setShowAddBu(true)}
-                  className="text-primary hover:text-primary/80 text-[10px] font-bold flex items-center space-x-1"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Adicionar BU</span>
-                </button>
+              {showAddBu && (
+                <AddBuForm
+                  businessUnits={availableBusToAdd}
+                  roles={accessData.availableRoles}
+                  onAdd={handleAddBu}
+                  onCancel={() => setShowAddBu(false)}
+                />
               )}
-            </div>
 
-            {/* Add BU form */}
-            {showAddBu && (
-              <div className="border border-primary/20 bg-primary/5 rounded-lg p-3 space-y-3">
-                <p className="text-[10px] font-bold text-primary">Nova vinculação de Business Unit</p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-foreground block">Business Unit</label>
-                    <SearchableSelect
-                      value={addBuId}
-                      onChange={setAddBuId}
-                      options={availableBusToAdd.map(b => ({ value: String(b.id), label: b.name }))}
-                      placeholder="Selecione..."
+              {buConfigs.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-300 py-8 text-center">
+                  <p className="text-sm text-slate-700">O usuário não tem nenhuma empresa vinculada.</p>
+                  <p className="mt-1 text-xs text-slate-600">Use "Adicionar empresa" para vincular.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {buConfigs.map(config => (
+                    <BuAccessCard
+                      key={config.businessUnitId}
+                      config={config}
+                      roles={accessData.availableRoles}
+                      error={accessErrors[config.businessUnitId]}
+                      searchInputId={projectSearchId(config.businessUnitId)}
+                      onPatch={patch => patchBu(config.businessUnitId, patch)}
+                      onRoleChange={roleId => handleRoleChange(config.businessUnitId, roleId)}
+                      onRemove={() => handleRemoveBu(config.businessUnitId)}
+                      onSearchProjects={() => handleSearchProjects(config.businessUnitId)}
                     />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold text-foreground block">Papel Funcional</label>
-                    <SearchableSelect
-                      value={addRoleId}
-                      onChange={setAddRoleId}
-                      options={accessData.availableRoles.map(r => ({ value: String(r.id), label: r.name }))}
-                      placeholder="Selecione..."
-                    />
-                  </div>
+                  ))}
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-foreground block">Escopo de Acesso</label>
-                  <div className="flex items-center space-x-4">
-                    <label className="flex items-center space-x-1.5 cursor-pointer">
-                      <input type="radio" name="addMode" value="GLOBAL_BU" checked={addAccessMode === 'GLOBAL_BU'} onChange={() => setAddAccessMode('GLOBAL_BU')} className="accent-primary" />
-                      <span className="text-xs font-medium text-foreground">Todos os projetos da BU</span>
-                    </label>
-                    <label className="flex items-center space-x-1.5 cursor-pointer">
-                      <input type="radio" name="addMode" value="PROJECT_RESTRICTED" checked={addAccessMode === 'PROJECT_RESTRICTED'} onChange={() => setAddAccessMode('PROJECT_RESTRICTED')} className="accent-primary" />
-                      <span className="text-xs font-medium text-foreground">Projetos específicos</span>
-                    </label>
-                  </div>
-                </div>
-                <div className="flex justify-end space-x-2">
-                  <button type="button" onClick={() => setShowAddBu(false)} className="text-xs font-semibold text-muted-foreground hover:text-foreground">Cancelar</button>
-                  <button type="button" onClick={handleAddBu} className="bg-primary hover:bg-primary/95 text-white text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm">Confirmar</button>
-                </div>
-              </div>
-            )}
+              )}
+            </section>
 
-            {/* BU cards */}
-            {buConfigs.length === 0 ? (
-              <div className="text-center py-8 bg-[#f9fafb] rounded-lg border border-border">
-                <p className="text-xs text-muted-foreground">Usuário não possui nenhuma Business Unit vinculada.</p>
-                <p className="text-[10px] text-muted-foreground mt-1">Use o botão "Adicionar BU" para vincular.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {buConfigs.map((config, idx) => {
-                  const roleName = accessData.availableRoles.find(r => r.id === config.roleId)?.name || `Papel ${config.roleId}`;
-                  return (
-                    <div key={config.businessUnitId} className="border border-border rounded-lg overflow-hidden">
-                      {/* Card header */}
-                      <div className="flex items-center justify-between px-4 py-3 bg-[#f9fafb] border-b border-border">
-                        <div className="flex items-center space-x-2">
-                          <div className={`w-2 h-2 rounded-full flex-shrink-0 ${config.accessMode === 'GLOBAL_BU' ? 'bg-green-500' : 'bg-blue-500'}`} />
-                          <span className="text-xs font-bold text-foreground truncate max-w-[180px]" title={config.businessUnitName}>
-                            {config.businessUnitName}
-                          </span>
-                          <span className="text-[10px] border border-border px-1.5 py-0.5 rounded bg-white text-muted-foreground font-semibold">
-                            {roleName}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveBu(idx)}
-                          className="text-muted-foreground hover:text-danger transition-colors p-1 rounded"
-                          title="Remover BU"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <div className="p-4 space-y-4">
-                        {/* Role select */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-foreground block">Papel Funcional</label>
-                            <SearchableSelect
-                              value={String(config.roleId)}
-                              onChange={v => { if (v) handleRoleChange(idx, parseInt(v, 10)); }}
-                              options={accessData.availableRoles.map(r => ({ value: String(r.id), label: r.name }))}
-                            />
-                          </div>
-
-                          {/* Scope radio */}
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-foreground block">Escopo de Acesso</label>
-                            <div className="flex items-center space-x-4 pt-1.5">
-                              <label className="flex items-center space-x-1.5 cursor-pointer group">
-                                <input
-                                  type="radio"
-                                  name={`scope-${config.businessUnitId}`}
-                                  value="GLOBAL_BU"
-                                  checked={config.accessMode === 'GLOBAL_BU'}
-                                  onChange={() => handleAccessModeChange(idx, 'GLOBAL_BU')}
-                                  className="accent-primary"
-                                />
-                                <Globe className="w-3 h-3 text-green-600" />
-                                <span className="text-xs font-medium text-foreground">Todos os projetos</span>
-                              </label>
-                              <label className="flex items-center space-x-1.5 cursor-pointer group">
-                                <input
-                                  type="radio"
-                                  name={`scope-${config.businessUnitId}`}
-                                  value="PROJECT_RESTRICTED"
-                                  checked={config.accessMode === 'PROJECT_RESTRICTED'}
-                                  onChange={() => handleAccessModeChange(idx, 'PROJECT_RESTRICTED')}
-                                  className="accent-primary"
-                                />
-                                <Lock className="w-3 h-3 text-blue-600" />
-                                <span className="text-xs font-medium text-foreground">Projetos específicos</span>
-                              </label>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Project selector (PROJECT_RESTRICTED only) */}
-                        {config.accessMode === 'PROJECT_RESTRICTED' && (
-                          <div className="space-y-2 border border-border rounded-lg p-3 bg-blue-50/50">
-                            <p className="text-[10px] font-bold text-foreground">Projetos autorizados — {config.businessUnitName}</p>
-
-                            {/* Search */}
-                            <div className="flex items-center space-x-2">
-                              <div className="relative flex-1">
-                                <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
-                                <input
-                                  type="text"
-                                  value={config.projectSearch}
-                                  onChange={e => updateBuConfig(idx, { projectSearch: e.target.value })}
-                                  onKeyDown={e => e.key === 'Enter' && handleSearchProjects(idx)}
-                                  placeholder="Buscar projetos..."
-                                  className="w-full text-xs border border-border rounded-lg pl-8 pr-3 py-2 bg-white focus:ring-1 focus:ring-primary"
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleSearchProjects(idx)}
-                                disabled={config.loadingProjects}
-                                className="bg-primary hover:bg-primary/95 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-sm disabled:opacity-50"
-                              >
-                                {config.loadingProjects ? (
-                                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                ) : (
-                                  <Search className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </div>
-
-                            {/* Search results */}
-                            {config.projectResults.length > 0 && (
-                              <div className="border border-border rounded-lg bg-white max-h-32 overflow-y-auto divide-y divide-border">
-                                {config.projectResults.map(p => {
-                                  const alreadyAdded = config.projectIds.includes(p.id);
-                                  return (
-                                    <button
-                                      key={p.id}
-                                      type="button"
-                                      onClick={() => !alreadyAdded && handleAddProject(idx, p)}
-                                      disabled={alreadyAdded}
-                                      className={`w-full text-left px-3 py-2 text-xs hover:bg-[#f9fafb] flex items-center justify-between transition-colors ${alreadyAdded ? 'opacity-40 cursor-not-allowed' : ''}`}
-                                    >
-                                      <span className="font-medium text-foreground truncate">{p.nome_projeto}</span>
-                                      <span className="text-[10px] text-muted-foreground ml-2 flex-shrink-0">{p.codigo_projeto}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {config.projectResults.length === 0 && config.projectSearch && !config.loadingProjects && (
-                              <p className="text-[10px] text-muted-foreground text-center py-2">Nenhum projeto encontrado para esta BU.</p>
-                            )}
-
-                            {/* Selected projects */}
-                            {config.projects.length === 0 ? (
-                              <p className="text-[10px] text-muted-foreground italic text-center py-2">
-                                Nenhum projeto selecionado. Busque e adicione projetos desta BU.
-                              </p>
-                            ) : (
-                              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                                {config.projects.map(p => (
-                                  <div key={p.id} className="flex items-center justify-between bg-white border border-border rounded px-2.5 py-1.5 text-xs">
-                                    <div className="flex items-center space-x-2 min-w-0">
-                                      <Check className="w-3 h-3 text-blue-600 flex-shrink-0" />
-                                      <span className="font-medium text-foreground truncate">{p.nome_projeto}</span>
-                                      <span className="text-[10px] text-muted-foreground flex-shrink-0">{p.codigo_projeto}</span>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveProject(idx, p.id)}
-                                      className="text-danger hover:text-danger/80 ml-2 flex-shrink-0"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {config.accessMode === 'PROJECT_RESTRICTED' && config.projects.length === 0 && (
-                              <div className="flex items-center space-x-1.5 text-[10px] text-yellow-700 bg-yellow-50 border border-yellow-200 rounded px-2.5 py-1.5">
-                                <AlertTriangle className="w-3 h-3 flex-shrink-0" />
-                                <span>Pelo menos um projeto deve ser selecionado para salvar.</span>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* CRUD summary (collapsible) */}
-                        <div className="border-t border-border pt-3">
-                          <button
-                            type="button"
-                            onClick={() => updateBuConfig(idx, { showCrud: !config.showCrud })}
-                            className="flex items-center space-x-1.5 text-[10px] font-bold text-muted-foreground hover:text-foreground transition-colors"
-                          >
-                            {config.showCrud ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                            <span>Permissões herdadas do papel ({roleName})</span>
-                          </button>
-                          {config.showCrud && (
-                            <div className="mt-2">
-                              <p className="text-[10px] text-muted-foreground mb-2 italic">
-                                Permissões CRUD são configuradas em Papéis e Permissões, não nesta tela.
-                              </p>
-                              <CrudSummary permissions={config.permissionsSummary} />
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Self-edit warning */}
-          <div className="text-[10px] text-muted-foreground bg-[#f9fafb] border border-border rounded-lg px-3 py-2">
-            Alterações nos acessos refletem no próximo login do usuário ou ao recarregar o contexto via <strong>/auth/me</strong>.
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              As alterações de acesso passam a valer no próximo login do usuário (ou quando a sessão dele for atualizada).
+            </p>
           </div>
-        </div>
-      )}
-    </AppDrawer>
+        )}
+      </AppDrawer>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        variant="destructive"
+        title="Excluir usuário"
+        confirmLabel="Excluir usuário"
+        message={`A conta de ${accessData?.user.name ?? 'este usuário'} será excluída.`}
+        consequence="supportOnly"
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+    </>
   );
 };

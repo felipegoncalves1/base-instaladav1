@@ -1,19 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Database, Search, ChevronRight, FolderOpen, AlertCircle, Building2 } from 'lucide-react';
+import { Link, Navigate } from 'react-router-dom';
+import { Building2, ChevronRight, Database, FolderOpen, Layers, Search } from 'lucide-react';
 import { SkeletonList } from '../components/ui/SkeletonList';
 import { FavoritePageButton } from '../components/FavoritePageButton';
+import { Badge, Button, EmptyState, ErrorState, Field, PageHeader } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
-import api from '../services/api';
+import { baseInstaladaService } from '../services/baseInstaladaService';
+import { statusLabel, statusTone } from '../utils/statusRegistry';
+import { matchesSearch } from '../utils/search';
+import { normalizeCNPJ } from '../utils/masks';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { pluralize } from '../utils/format';
+import { useRestorableState } from '../hooks/useRestorableState';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+// ─── Tipos ────────────────────────────────────────────────────────────────────
 
 interface ProjetoComAtivos {
   id: number;
   codigo_projeto: string;
   nome_projeto: string;
   projeto_status: string;
-  cnpjs: string[];            // CNPJs dos clientes vinculados (dígitos puros)
+  cnpjs: string[]; // CNPJs dos clientes vinculados (só dígitos)
   clientes_nomes: string | null;
   contagem: {
     pendente: number;
@@ -24,200 +31,166 @@ interface ProjetoComAtivos {
   };
 }
 
-// Normaliza CNPJ para comparação — remove pontos, barras, traços e espaços
-function normalizeCNPJ(value: string): string {
-  return value.replace(/[\.\-\/\s]/g, '');
-}
 
-// ─── Status badge ─────────────────────────────────────────────────────────────
+const CONTAGEM_STATUS: { key: keyof Omit<ProjetoComAtivos['contagem'], 'total'>; status: string }[] = [
+  { key: 'ativo', status: 'ATIVO' },
+  { key: 'em_implantacao', status: 'EM_IMPLANTACAO' },
+  { key: 'pendente', status: 'PENDENTE' },
+  { key: 'em_processo_devolucao', status: 'EM_PROCESSO_DEVOLUCAO' },
+];
 
-const StatusChip: React.FC<{ label: string; count: number; color: string }> = ({ label, count, color }) => {
-  if (count === 0) return null;
-  return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${color}`}>
-      <span>{count}</span>
-      <span>{label}</span>
-    </span>
-  );
-};
+// ─── Cartão do projeto ────────────────────────────────────────────────────────
 
-// ─── Project Card ─────────────────────────────────────────────────────────────
-
-const ProjectCard: React.FC<{ projeto: ProjetoComAtivos; onClick: () => void }> = ({ projeto, onClick }) => {
+const ProjectCard: React.FC<{ projeto: ProjetoComAtivos }> = ({ projeto }) => {
   const { contagem } = projeto;
-
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group w-full text-left bg-white border border-slate-200 rounded-xl p-5 hover:border-primary/40 hover:shadow-md transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary/30"
+    <Link
+      to={`/base-instalada/projeto/${projeto.id}`}
+      className="group flex h-full flex-col rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-400 hover:shadow-sm"
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 group-hover:bg-primary/15 transition-colors">
-            <FolderOpen className="w-4.5 h-4.5 text-primary" size={18} />
-          </div>
+      <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span aria-hidden="true" className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
+            <FolderOpen className="h-4 w-4" />
+          </span>
           <div className="min-w-0">
-            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide truncate">
-              {projeto.codigo_projeto}
-            </p>
-            <p className="text-sm font-semibold text-foreground leading-snug truncate" title={projeto.nome_projeto}>
+            <p className="truncate font-mono text-xs text-slate-600" title={projeto.codigo_projeto}>{projeto.codigo_projeto}</p>
+            <h2 className="line-clamp-2 text-sm font-semibold leading-snug text-slate-900" title={projeto.nome_projeto}>
               {projeto.nome_projeto}
-            </p>
+            </h2>
           </div>
         </div>
-        <ChevronRight className="w-4 h-4 text-muted-foreground flex-shrink-0 mt-1 group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
+        <ChevronRight aria-hidden="true" className="mt-1 h-4 w-4 flex-shrink-0 text-slate-500 transition-transform group-hover:translate-x-0.5" />
       </div>
 
-      {/* Equipment count */}
-      <div className="flex items-baseline gap-1.5 mb-3">
-        <span className="text-2xl font-bold text-foreground">{contagem.total}</span>
-        <span className="text-xs text-muted-foreground font-medium">
-          {contagem.total === 1 ? 'equipamento' : 'equipamentos'}
-        </span>
-      </div>
+      <p className="mb-3 flex items-baseline gap-1.5">
+        <span className="text-2xl font-semibold text-slate-900">{contagem.total}</span>
+        <span className="text-xs font-medium text-slate-600">{contagem.total === 1 ? 'equipamento' : 'equipamentos'}</span>
+      </p>
 
-      {/* Status chips */}
-      <div className="flex flex-wrap gap-1.5 mb-3">
-        <StatusChip label="Ativo"         count={contagem.ativo}                 color="bg-green-100 text-green-700 border border-green-200" />
-        <StatusChip label="Em Implant."   count={contagem.em_implantacao}        color="bg-blue-100 text-blue-700 border border-blue-200" />
-        <StatusChip label="Pendente"      count={contagem.pendente}              color="bg-yellow-100 text-yellow-700 border border-yellow-200" />
-        <StatusChip label="Em Devolução"  count={contagem.em_processo_devolucao} color="bg-orange-100 text-orange-700 border border-orange-200" />
-      </div>
+      <ul className="mb-3 flex flex-wrap gap-1.5" aria-label="Equipamentos por status">
+        {CONTAGEM_STATUS.filter(({ key }) => contagem[key] > 0).map(({ key, status }) => (
+          <li key={key}>
+            <Badge tone={statusTone('ciclo', status)}>{contagem[key]} {statusLabel('ciclo', status).toLowerCase()}</Badge>
+          </li>
+        ))}
+      </ul>
 
-      {/* Client info (when available) */}
       {projeto.clientes_nomes && (
-        <div className="flex items-center gap-1.5 pt-2.5 border-t border-slate-100">
-          <Building2 className="w-3 h-3 text-muted-foreground flex-shrink-0" />
-          <p className="text-[11px] text-muted-foreground truncate" title={projeto.clientes_nomes}>
-            {projeto.clientes_nomes}
-          </p>
-        </div>
+        <p className="mt-auto flex items-center gap-1.5 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+          <Building2 className="h-3.5 w-3.5 flex-shrink-0 text-slate-500" aria-label="Clientes" />
+          <span className="truncate" title={projeto.clientes_nomes}>{projeto.clientes_nomes}</span>
+        </p>
       )}
-    </button>
+    </Link>
   );
 };
 
-// ─── Main Page ────────────────────────────────────────────────────────────────
+// ─── Página ───────────────────────────────────────────────────────────────────
 
+// AJ-BI-02 (bloco B09): com Projeto ativo, a Base Instalada abre direto nele (sem a escolha do Projeto); com "Todos os Projetos", a tela pede o
+// Projeto entre os da abrangência, como antes.
 export const BaseInstaladaHome: React.FC = () => {
-  const { activeBU } = useAuth();
-  const navigate = useNavigate();
-
+  const { activeBU, activeProject } = useAuth();
   const [projetos, setProjetos] = useState<ProjetoComAtivos[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useRestorableState('bi-projetos', 'search', '');
+  const debouncedSearch = useDebouncedValue(search);
 
   const buId = activeBU?.business_unit_id;
+  const projetoAtivoId = activeProject?.id ?? null;
 
   const loadProjetos = useCallback(async () => {
-    if (!buId) return;
+    if (!buId || projetoAtivoId) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get('/v1/base-instalada/projetos-ativos');
+      const res = await baseInstaladaService.projetosAtivos();
       setProjetos(res.data?.data ?? []);
-    } catch (err: any) {
-      setError('Erro ao carregar projetos. Tente novamente.');
+    } catch {
+      setError('Verifique sua conexão e tente novamente.');
     } finally {
       setLoading(false);
     }
-  }, [buId]);
+  }, [buId, projetoAtivoId]);
 
-  useEffect(() => { loadProjetos(); }, [loadProjetos]);
+  useEffect(() => { void loadProjetos(); }, [loadProjetos]);
 
-  const filtered = projetos.filter(p => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    const qNorm = normalizeCNPJ(search); // remove máscara para comparar com CNPJ armazenado sem formatação
-    return (
-      p.nome_projeto.toLowerCase().includes(q) ||
-      p.codigo_projeto.toLowerCase().includes(q) ||
-      (p.clientes_nomes?.toLowerCase().includes(q) ?? false) ||
-      (qNorm.length >= 3 && p.cnpjs.some(cnpj => cnpj.includes(qNorm)))
-    );
-  });
+  if (projetoAtivoId) return <Navigate to={`/base-instalada/projeto/${projetoAtivoId}`} replace />;
+
+  // Busca sem acento por nome, código, cliente ou CNPJ (com ou sem máscara).
+  const query = search.trim() ? debouncedSearch.trim() : '';
+  // CNPJ numérico ou alfanumérico: compara sem máscara quando a busca tem algum dígito.
+  const queryCnpj = /\d/.test(query) ? normalizeCNPJ(query) : '';
+  const filtered = projetos.filter(p => !query
+    || matchesSearch(p.nome_projeto, query)
+    || matchesSearch(p.codigo_projeto, query)
+    || matchesSearch(p.clientes_nomes, query)
+    || (queryCnpj.length >= 3 && p.cnpjs.some(cnpj => normalizeCNPJ(cnpj).includes(queryCnpj))));
 
   return (
     <div className="space-y-6">
-      {/* Page header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2.5 mb-1">
-            <Database className="w-5 h-5 text-primary" />
-            <h1 className="text-xl font-bold text-foreground">Base Instalada</h1>
-            <FavoritePageButton moduleName="base_instalada" favoriteKey="base_instalada" label="Base Instalada" route="/base-instalada" icon="database" />
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Selecione um projeto para visualizar os equipamentos instalados e seus ciclos.
-          </p>
-        </div>
+      <PageHeader
+        title="Base Instalada"
+        description="Selecione um projeto da sua abrangência para ver os equipamentos instalados e seus ciclos, ou consulte toda a base."
+        meta={(
+          <FavoritePageButton moduleName="base_instalada" favoriteKey="base_instalada" label="Base Instalada" route="/base-instalada" icon="database" />
+        )}
+        actions={(
+          <Button asChild variant="secondary">
+            <Link to="/base-instalada/geral">
+              <Layers className="h-4 w-4" aria-hidden="true" />
+              Ver toda a base
+            </Link>
+          </Button>
+        )}
+      />
 
-        <div className="text-right">
-          <p className="text-xs text-muted-foreground">
-            {!loading && `${filtered.length} ${filtered.length === 1 ? 'projeto' : 'projetos'} com equipamentos`}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <Field label="Buscar projetos" hideLabel className="w-full max-w-md">
+          {p => (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+              <input
+                {...p}
+                type="search"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Buscar por nome, código ou CNPJ do cliente..."
+                className="h-12 w-full rounded-lg border border-input bg-white pl-9 pr-4 text-sm text-slate-800 placeholder:text-slate-500"
+              />
+            </div>
+          )}
+        </Field>
+        {!loading && !error && (
+          <p className="text-sm text-slate-600" aria-live="polite">
+            {pluralize(filtered.length, 'projeto com equipamentos', 'projetos com equipamentos')}
           </p>
-        </div>
+        )}
       </div>
 
-      {/* Search */}
-      <div className="relative max-w-md">
-        <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder="Buscar por nome, código ou CNPJ do cliente..."
-          className="w-full pl-9 pr-4 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-        />
-      </div>
-
-      {/* States */}
       {loading ? (
         <SkeletonList variant="project" items={4} gridCols="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" />
       ) : error ? (
-        <div className="flex items-center justify-center py-20">
-          <div className="text-center space-y-3">
-            <AlertCircle className="w-10 h-10 text-danger mx-auto" />
-            <p className="text-sm font-semibold text-foreground">{error}</p>
-            <button
-              type="button"
-              onClick={loadProjetos}
-              className="text-xs font-semibold text-primary hover:underline"
-            >
-              Tentar novamente
-            </button>
-          </div>
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <ErrorState title="Não foi possível carregar os projetos." description={error} onRetry={() => void loadProjetos()} />
         </div>
       ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 space-y-3">
-          <Database className="w-10 h-10 text-muted-foreground/40" />
-          <p className="text-sm font-semibold text-foreground">
-            {search ? 'Nenhum projeto encontrado para essa busca.' : 'Nenhum projeto com equipamentos.'}
-          </p>
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              className="text-xs font-semibold text-primary hover:underline"
-            >
-              Limpar busca
-            </button>
-          )}
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <EmptyState
+            icon={<Database className="h-6 w-6" />}
+            title={query ? 'Nenhum projeto encontrado para essa busca.' : 'Nenhum projeto com equipamentos.'}
+            description={query ? undefined : 'Os projetos aparecem aqui quando recebem o primeiro ciclo.'}
+            action={query && <Button variant="secondary" onClick={() => setSearch('')}>Limpar busca</Button>}
+          />
         </div>
       ) : (
-        /* Project grid */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filtered.map(p => (
-            <ProjectCard
-              key={p.id}
-              projeto={p}
-              onClick={() => navigate(`/base-instalada/projeto/${p.id}`)}
-            />
+            <li key={p.id}><ProjectCard projeto={p} /></li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );

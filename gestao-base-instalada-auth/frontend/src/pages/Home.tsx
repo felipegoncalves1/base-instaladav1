@@ -1,16 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
-  LayoutDashboard, Database, HardDrive, UserCheck, FolderKanban,
-  FileText, Users, ShieldCheck, Globe, Lock, Star, AlertTriangle,
-  CheckCircle, ChevronRight, Building, PlusCircle, RefreshCw, AlertCircle,
-  FolderOpen, Activity, Search
+  LayoutDashboard, Database, HardDrive, UserCheck, UserPlus, FolderKanban, FolderPlus, Link2,
+  FileText, FilePlus, ShieldCheck, Globe, Lock, Star, CheckCircle, ChevronRight, Building,
+  PlusCircle, RefreshCw, FolderOpen, Activity, Search, KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { useFavorites } from '../hooks/useFavorites';
-import api from '../services/api';
+import { FAVORITE_ERROR_MESSAGE, useFavorites } from '../hooks/useFavorites';
+import { homeService } from '../services/homeService';
+import { SolicitacoesOeCard } from '../components/solicitacoesOe/SolicitacoesOeCard';
 import { SkeletonList } from '../components/ui/SkeletonList';
 import { Skeleton } from '../components/ui/Skeleton';
+import {
+  Badge, Button, EmptyState, ErrorState, Field, IconButton, Input, PageHeader, StatusBadge, notify,
+} from '../components/ui';
+import type { StatusTone } from '../utils/statusRegistry';
+import { authTypeLabel } from '../utils/enumLabels';
+import { pluralize } from '../utils/format';
+import { matchesSearch } from '../utils/search';
+import { cn } from '../lib/utils';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -26,6 +34,8 @@ interface WelcomeData {
 
 interface QuickAction {
   key: string; label: string; route: string; moduleName: string; icon: string;
+  /** Intenção da ação (catálogo novo do backend; opcional para compatibilidade). */
+  description?: string;
 }
 
 interface PendingItem {
@@ -59,62 +69,72 @@ interface HomeData {
 // ─── Icon registry ────────────────────────────────────────────────────────────
 
 const ICON_MAP: Record<string, React.ReactElement> = {
-  'layout-dashboard': <LayoutDashboard className="w-4 h-4" />,
-  'database':         <Database className="w-4 h-4" />,
-  'plus-circle':      <PlusCircle className="w-4 h-4" />,
-  'hard-drive':       <HardDrive className="w-4 h-4" />,
-  'user-check':       <UserCheck className="w-4 h-4" />,
-  'user-plus':        <Users className="w-4 h-4" />,
-  'folder-kanban':    <FolderKanban className="w-4 h-4" />,
-  'folder-plus':      <FolderOpen className="w-4 h-4" />,
-  'file-text':        <FileText className="w-4 h-4" />,
-  'file-plus':        <FileText className="w-4 h-4" />,
-  'star':             <Star className="w-4 h-4" />,
+  'layout-dashboard': <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
+  'database':         <Database className="h-4 w-4" aria-hidden="true" />,
+  'plus-circle':      <PlusCircle className="h-4 w-4" aria-hidden="true" />,
+  'hard-drive':       <HardDrive className="h-4 w-4" aria-hidden="true" />,
+  'user-check':       <UserCheck className="h-4 w-4" aria-hidden="true" />,
+  'user-plus':        <UserPlus className="h-4 w-4" aria-hidden="true" />,
+  'link':             <Link2 className="h-4 w-4" aria-hidden="true" />, // Vínculos de Clientes (bloco B07)
+  'folder-kanban':    <FolderKanban className="h-4 w-4" aria-hidden="true" />,
+  'folder-plus':      <FolderPlus className="h-4 w-4" aria-hidden="true" />,
+  'file-text':        <FileText className="h-4 w-4" aria-hidden="true" />,
+  'file-plus':        <FilePlus className="h-4 w-4" aria-hidden="true" />,
+  'star':             <Star className="h-4 w-4" aria-hidden="true" />,
 };
 
 const getIcon = (key: string | null | undefined): React.ReactElement =>
-  ICON_MAP[key ?? ''] ?? <Activity className="w-4 h-4" />;
+  ICON_MAP[key ?? ''] ?? <Activity className="h-4 w-4" aria-hidden="true" />;
 
-// ─── Severity helpers ─────────────────────────────────────────────────────────
+// Pendência pede ação: o tom vem da gravidade informada pelo backend (D-08).
+const SEVERITY_TONE: Record<PendingItem['severity'], StatusTone> = {
+  danger: 'danger',
+  warning: 'warning',
+  info: 'info',
+};
 
-const SEV_BORDER: Record<string, string> = {
-  danger: 'border-red-200 bg-red-50',
-  warning: 'border-amber-200 bg-amber-50',
-  info: 'border-blue-200 bg-blue-50',
+// Glossário (D-16): tipo de login "Local" e "Rede (AD)". O backend ainda envia
+// os textos antigos; a tela converte para o termo aprovado.
+const LEGACY_AUTH_LABELS: Record<string, string> = {
+  'Senha Local': 'Local',
+  'AD / LDAP': 'Rede (AD)',
 };
-const SEV_TEXT: Record<string, string> = {
-  danger: 'text-red-700', warning: 'text-amber-700', info: 'text-blue-700',
-};
-const SEV_BADGE: Record<string, string> = {
-  danger: 'bg-red-100 text-red-700', warning: 'bg-amber-100 text-amber-700', info: 'bg-blue-100 text-blue-700',
-};
+const authTypeDisplay = (value: string) => LEGACY_AUTH_LABELS[value] ?? authTypeLabel(value);
+
+const cardClass = 'rounded-xl border border-slate-200 bg-white shadow-sm';
+const sectionTitleClass = 'flex items-center gap-2 text-base font-semibold text-slate-900';
+const rowLinkClass =
+  'flex w-full items-center gap-3 rounded-lg border border-transparent p-2.5 text-left transition-colors hover:border-slate-200 hover:bg-slate-50';
 
 // ─── Loading skeleton ─────────────────────────────────────────────────────────
 
 const HomeSkeleton: React.FC = () => (
-  <div className="space-y-5" aria-hidden="true">
-    <div className="bg-white rounded-xl border border-border p-6 space-y-4">
-      <div className="flex items-center gap-3">
-        <Skeleton variant="circular" width={40} height={40} />
-        <div className="space-y-2 flex-1">
-          <Skeleton variant="text" width="35%" height="20px" />
-          <Skeleton variant="text" width="55%" height="12px" />
+  <div className="space-y-5">
+    <p role="status" className="sr-only">Carregando a tela Início...</p>
+    <div className="space-y-5" aria-hidden="true">
+      <div className={`${cardClass} space-y-4 p-6`}>
+        <div className="flex items-center gap-3">
+          <Skeleton variant="circular" width={40} height={40} />
+          <div className="flex-1 space-y-2">
+            <Skeleton variant="text" width="35%" height="20px" />
+            <Skeleton variant="text" width="55%" height="12px" />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[1, 2, 3, 4].map(i => <Skeleton key={i} variant="rounded" height={60} />)}
         </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[1,2,3,4].map(i => <Skeleton key={i} variant="rounded" height={60} />)}
+      <div className={`${cardClass} space-y-3 p-5`}>
+        <Skeleton variant="text" width="20%" height="14px" />
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map(i => <Skeleton key={i} variant="rounded" height={60} />)}
+        </div>
       </div>
-    </div>
-    <div className="bg-white rounded-xl border border-border p-5 space-y-3">
-      <Skeleton variant="text" width="20%" height="14px" />
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-        {[1,2,3,4,5,6].map(i => <Skeleton key={i} variant="rounded" height={52} />)}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <SkeletonList items={3} />
+        <SkeletonList items={3} />
+        <SkeletonList items={3} />
       </div>
-    </div>
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <SkeletonList items={3} />
-      <SkeletonList items={3} />
-      <SkeletonList items={3} />
     </div>
   </div>
 );
@@ -123,20 +143,21 @@ const HomeSkeleton: React.FC = () => (
 
 export const Home: React.FC = () => {
   const { activeBU } = useAuth();
-  const navigate = useNavigate();
-  const { favorites, toggle: toggleFav } = useFavorites();
+  const { favorites, toggle: toggleFav, toggling } = useFavorites();
 
   const [data, setData]       = useState<HomeData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError]     = useState<string | null>(null);
   const [projectSearch, setProjectSearch] = useState('');
+  // Favoritos removidos nesta tela (evita voltar a exibir a lista inicial da Home).
+  const [removedFavKeys, setRemovedFavKeys] = useState<Set<string>>(() => new Set());
 
   const load = useCallback(async () => {
     if (!activeBU) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get('/v1/home');
+      const res = await homeService.get();
       setData(res.data?.data ?? null);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Erro ao carregar dados da tela Início.');
@@ -147,15 +168,33 @@ export const Home: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
+  const removeFavorite = async (fav: FavoriteItem) => {
+    const result = await toggleFav({
+      type: 'MENU', key: fav.key, label: fav.label, route: fav.route, moduleName: fav.module_name, icon: fav.icon,
+    });
+    // UX-026: falha na gravação → erro e o favorito continua na lista.
+    if (result === null || result === undefined) {
+      notify.error(FAVORITE_ERROR_MESSAGE);
+      return;
+    }
+    if (result === false) {
+      setRemovedFavKeys(prev => new Set(prev).add(fav.key));
+      notify.success('Removido dos favoritos.');
+    }
+  };
+
   // No active BU
   if (!activeBU) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 space-y-4 bg-white rounded-xl border border-border">
-        <Building className="w-12 h-12 text-muted-foreground/40" />
-        <p className="text-base font-semibold text-foreground">Nenhuma Business Unit ativa</p>
-        <p className="text-sm text-muted-foreground text-center max-w-sm">
-          Selecione uma BU no seletor do cabeçalho para visualizar sua central operacional.
-        </p>
+      <div className="space-y-5">
+        <PageHeader title="Início" />
+        <div className={cardClass}>
+          <EmptyState
+            icon={<Building className="h-6 w-6" />}
+            title="Nenhuma unidade de negócio (BU) ativa"
+            description="Selecione uma BU no seletor do cabeçalho para ver sua central operacional."
+          />
+        </div>
       </div>
     );
   }
@@ -164,12 +203,11 @@ export const Home: React.FC = () => {
 
   if (error) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 space-y-3 bg-white rounded-xl border border-border">
-        <AlertCircle className="w-10 h-10 text-danger" />
-        <p className="text-sm font-semibold text-foreground">{error}</p>
-        <button onClick={load} className="text-xs font-bold text-primary hover:underline flex items-center gap-1">
-          <RefreshCw className="w-3.5 h-3.5" /> Tentar novamente
-        </button>
+      <div className="space-y-5">
+        <PageHeader title="Início" />
+        <div className={cardClass}>
+          <ErrorState title="Não foi possível carregar a tela Início." description={error} onRetry={load} />
+        </div>
       </div>
     );
   }
@@ -179,232 +217,210 @@ export const Home: React.FC = () => {
   const { welcome, quickActions, pending, authorizedProjects } = data;
   const h = new Date().getHours();
   const greeting = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+  const firstName = welcome.userName.split(' ')[0];
 
-  // Merge favorites from live hook (more up-to-date after toggles) with initial home data
-  const liveFavs: FavoriteItem[] = favorites.length > 0 ? favorites : data.favorites;
+  // A lista do hook é a mais atual depois de favoritar/desfavoritar.
+  const liveFavs: FavoriteItem[] = (favorites.length > 0 ? favorites : data.favorites)
+    .filter(f => !removedFavKeys.has(f.key));
+
+  const projectsCount = welcome.authorizedProjectsCount ?? 0;
+  const filteredProjects = projectSearch.trim()
+    ? authorizedProjects.items.filter(p => matchesSearch(`${p.codigo_projeto} ${p.nome_projeto}`, projectSearch))
+    : authorizedProjects.items;
+
+  const summary = [
+    { label: 'Perfil ativo', value: welcome.roleName, icon: <ShieldCheck className="h-4 w-4" aria-hidden="true" /> },
+    { label: 'BUs autorizadas', value: `${welcome.businessUnitsCount}`, icon: <Building className="h-4 w-4" aria-hidden="true" /> },
+    { label: 'Projetos', value: welcome.accessMode === 'GLOBAL_BU' ? 'Todos' : `${projectsCount}`, icon: <FolderKanban className="h-4 w-4" aria-hidden="true" /> },
+    { label: 'Tipo de login', value: authTypeDisplay(welcome.authType), icon: <KeyRound className="h-4 w-4" aria-hidden="true" /> },
+  ];
 
   return (
     <div className="space-y-5">
+      <PageHeader
+        title={`${greeting}, ${firstName}!`}
+        documentTitle="Início"
+        description={`${welcome.activeBusinessUnit.name} · ${welcome.roleName}`}
+        actions={
+          <Button variant="secondary" leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} onClick={load}>
+            Atualizar
+          </Button>
+        }
+      />
 
-      {/* ── Welcome card ────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-xl border border-border shadow-sm overflow-hidden">
-        <div className="bg-gradient-to-r from-primary/5 to-emerald-50 px-6 py-5 border-b border-border">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-primary/15 flex items-center justify-center text-primary font-bold flex-shrink-0">
-                {welcome.userName.charAt(0).toUpperCase()}
-              </div>
-              <div>
-                <h1 className="text-lg font-bold text-foreground leading-tight">
-                  {greeting}, {welcome.userName.split(' ')[0]}!
-                </h1>
-                <p className="text-xs text-muted-foreground">
-                  {welcome.activeBusinessUnit.name} · {welcome.roleName}
-                </p>
-                <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1">
-                  {welcome.accessMode === 'GLOBAL_BU' ? (
-                    <><Globe className="w-3 h-3 text-green-600" /> Acesso a todos os projetos da BU</>
-                  ) : (
-                    <><Lock className="w-3 h-3 text-blue-600" /> {welcome.authorizedProjectsCount ?? 0} projeto{welcome.authorizedProjectsCount !== 1 ? 's' : ''} autorizado{welcome.authorizedProjectsCount !== 1 ? 's' : ''}</>
-                  )}
-                </p>
-              </div>
-            </div>
-            <button onClick={load} title="Atualizar" className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-white/60 transition-colors flex-shrink-0 mt-1">
-              <RefreshCw className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Info chips row */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-border">
-          {[
-            { label: 'Perfil ativo',        value: welcome.roleName,  icon: <ShieldCheck className="w-4 h-4 text-primary" /> },
-            { label: 'BUs autorizadas',     value: `${welcome.businessUnitsCount}`, icon: <Building className="w-4 h-4 text-blue-600" /> },
-            { label: 'Projetos',            value: welcome.accessMode === 'GLOBAL_BU' ? 'Todos' : `${welcome.authorizedProjectsCount ?? 0}`, icon: <FolderKanban className="w-4 h-4 text-amber-600" /> },
-            { label: 'Autenticação',        value: welcome.authType,  icon: <ShieldCheck className="w-4 h-4 text-slate-400" /> },
-          ].map(({ label, value, icon }) => (
-            <div key={label} className="px-4 py-3 flex items-center gap-2.5">
-              <div className="flex-shrink-0">{icon}</div>
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">{label}</p>
-                <p className="text-sm font-bold text-foreground truncate">{value}</p>
-              </div>
+      {/* ── Resumo do acesso ──────────────────────────────────────────────── */}
+      <section aria-label="Resumo do acesso" className={cardClass}>
+        <dl className="grid grid-cols-2 divide-slate-200 sm:grid-cols-4 sm:divide-x">
+          {summary.map(({ label, value, icon }) => (
+            <div key={label} className="min-w-0 px-4 py-3">
+              <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                <span className="flex-shrink-0 text-slate-500">{icon}</span>
+                {label}
+              </dt>
+              <dd className="truncate pl-[1.375rem] text-sm font-semibold text-slate-900" title={value}>{value}</dd>
             </div>
           ))}
-        </div>
-      </div>
+        </dl>
+        <p className="flex items-center gap-1.5 border-t border-slate-200 px-4 py-2.5 text-xs text-slate-600">
+          {welcome.accessMode === 'GLOBAL_BU' ? (
+            <><Globe className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" /> Acesso a todos os projetos da BU</>
+          ) : (
+            <><Lock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" /> {pluralize(projectsCount, 'projeto autorizado', 'projetos autorizados')}</>
+          )}
+        </p>
+      </section>
 
-      {/* ── Quick actions ──────────────────────────────────────────────── */}
+      {/* ── Ações rápidas (D-20: só tarefas, com destino direto) ──────────── */}
       {quickActions.length > 0 && (
-        <div className="bg-white rounded-xl border border-border shadow-sm p-5 space-y-3">
-          <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-            <Activity className="w-4 h-4 text-primary" /> Ações Rápidas
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+        <section aria-labelledby="home-acoes" className={`${cardClass} space-y-3 p-5`}>
+          <h2 id="home-acoes" className={sectionTitleClass}>Ações rápidas</h2>
+          <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {quickActions.map(action => (
-              <button
-                key={action.key}
-                type="button"
-                onClick={() => navigate(action.route)}
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-[#f8fafc] hover:bg-primary/5 hover:border-primary/30 transition-all duration-150 text-left group"
-              >
-                <span className="text-primary group-hover:scale-110 transition-transform flex-shrink-0">
-                  {getIcon(action.icon)}
-                </span>
-                <span className="text-xs font-semibold text-foreground truncate">{action.label}</span>
-              </button>
+              <li key={action.key}>
+                <Link
+                  to={action.route}
+                  className="group flex h-full items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-3 transition-colors hover:border-slate-400 hover:bg-slate-50"
+                >
+                  <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+                    {getIcon(action.icon)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-slate-900">{action.label}</span>
+                    {action.description && (
+                      <span className="block text-xs text-slate-600">{action.description}</span>
+                    )}
+                  </span>
+                  <ChevronRight className="h-4 w-4 flex-shrink-0 text-slate-400 group-hover:text-slate-600" aria-hidden="true" />
+                </Link>
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </section>
       )}
 
-      {/* ── Bottom grid: pending | projects | favorites ─────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {/* ── Solicitações do OE (bloco B13, ABI-02): só com solicitacoes_oe consultar ── */}
+      <SolicitacoesOeCard />
+
+      {/* ── Pendências | Projetos | Favoritos ─────────────────────────────── */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
 
         {/* Pendências */}
-        <div className="bg-white rounded-xl border border-border shadow-sm p-4 space-y-3">
-          <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-500" /> Pendências
-          </h2>
+        <section aria-labelledby="home-pendencias" className={`${cardClass} space-y-3 p-4`}>
+          <h2 id="home-pendencias" className={sectionTitleClass}>Pendências</h2>
           {pending.length === 0 ? (
-            <div className="flex flex-col items-center py-6 space-y-2 text-center">
-              <CheckCircle className="w-8 h-8 text-green-500" />
-              <p className="text-xs font-semibold text-foreground">Tudo em dia!</p>
-              <p className="text-[10px] text-muted-foreground">Nenhuma pendência identificada.</p>
+            <div className="flex flex-col items-center space-y-1.5 py-6 text-center">
+              <CheckCircle className="h-8 w-8 text-success" aria-hidden="true" />
+              <p className="text-sm font-semibold text-slate-900">Tudo em dia!</p>
+              <p className="text-xs text-slate-600">Nenhuma pendência identificada.</p>
             </div>
           ) : (
-            <div className="space-y-2">
+            <ul className="space-y-1.5">
               {pending.map(item => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => navigate(item.route)}
-                  className={`w-full text-left flex items-start gap-2.5 p-3 rounded-lg border transition-all hover:opacity-80 ${SEV_BORDER[item.severity]}`}
-                >
-                  <span className={`text-xs font-bold px-1.5 py-0.5 rounded flex-shrink-0 mt-0.5 ${SEV_BADGE[item.severity]}`}>{item.count}</span>
-                  <div className={`flex-1 min-w-0 ${SEV_TEXT[item.severity]}`}>
-                    <p className="text-xs font-semibold leading-snug">{item.label}</p>
-                    <p className="text-[10px] opacity-75 mt-0.5">{item.description}</p>
-                  </div>
-                  <ChevronRight className={`w-3.5 h-3.5 flex-shrink-0 mt-0.5 ${SEV_TEXT[item.severity]}`} />
-                </button>
+                <li key={item.key}>
+                  <Link to={item.route} className={cn(rowLinkClass, 'items-start border-slate-200')}>
+                    <Badge tone={SEVERITY_TONE[item.severity] ?? 'neutral'} className="mt-0.5 tabular-nums">{item.count}</Badge>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold leading-snug text-slate-900">{item.label}</span>
+                      <span className="mt-0.5 block text-xs text-slate-600">{item.description}</span>
+                    </span>
+                    <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-400" aria-hidden="true" />
+                  </Link>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
-        </div>
+        </section>
 
         {/* Projetos autorizados */}
-        <div className="bg-white rounded-xl border border-border shadow-sm p-4 space-y-3">
-          <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-            <FolderKanban className="w-4 h-4 text-blue-600" /> Projetos Autorizados
-          </h2>
+        <section aria-labelledby="home-projetos" className={`${cardClass} space-y-3 p-4`}>
+          <h2 id="home-projetos" className={sectionTitleClass}>Projetos autorizados</h2>
           {authorizedProjects.mode === 'GLOBAL_BU' && (
-            <div className="flex items-start gap-2 p-2.5 bg-green-50 border border-green-200 rounded-lg">
-              <Globe className="w-4 h-4 text-green-600 flex-shrink-0 mt-0.5" />
-              <p className="text-xs text-green-700 font-medium">Acesso a todos os projetos da BU ativa.</p>
-            </div>
+            <p className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-700">
+              <Globe className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-slate-500" aria-hidden="true" />
+              Acesso a todos os projetos da BU ativa.
+            </p>
           )}
           {authorizedProjects.items.length > 0 && (
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={projectSearch}
-                onChange={e => setProjectSearch(e.target.value)}
-                placeholder="Pesquisar projeto..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-primary/30 placeholder:text-slate-400"
-              />
-            </div>
+            <Field label="Pesquisar projeto" hideLabel>
+              {p => (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+                  <Input
+                    {...p}
+                    type="search"
+                    size="sm"
+                    value={projectSearch}
+                    onChange={e => setProjectSearch(e.target.value)}
+                    placeholder="Pesquisar projeto..."
+                    className="pl-8"
+                  />
+                </div>
+              )}
+            </Field>
           )}
-          {(() => {
-            const q = projectSearch.toLowerCase().trim();
-            const filtered = q
-              ? authorizedProjects.items.filter(p =>
-                  p.codigo_projeto.toLowerCase().includes(q) ||
-                  p.nome_projeto.toLowerCase().includes(q)
-                )
-              : authorizedProjects.items;
-            if (authorizedProjects.items.length === 0 && authorizedProjects.mode === 'PROJECT_RESTRICTED') {
-              return (
-                <div className="flex flex-col items-center py-6 text-center space-y-1">
-                  <FolderOpen className="w-8 h-8 text-muted-foreground/40" />
-                  <p className="text-xs font-semibold text-foreground">Nenhum projeto autorizado</p>
-                  <p className="text-[10px] text-muted-foreground">Contate o administrador.</p>
-                </div>
-              );
-            }
-            if (filtered.length === 0) {
-              return (
-                <div className="flex flex-col items-center py-4 text-center space-y-1">
-                  <FolderOpen className="w-6 h-6 text-muted-foreground/40" />
-                  <p className="text-xs text-muted-foreground">Nenhum projeto encontrado para a pesquisa informada.</p>
-                  <button type="button" onClick={() => setProjectSearch('')} className="text-[10px] text-primary font-semibold hover:underline">Limpar pesquisa</button>
-                </div>
-              );
-            }
-            return (
-              <div className="space-y-1 max-h-52 overflow-y-auto">
-                {filtered.map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => navigate(`/base-instalada/projeto/${p.id}`)}
-                    className="w-full text-left flex items-center gap-2 p-2.5 rounded-lg hover:bg-[#f8fafc] border border-transparent hover:border-border transition-all"
-                  >
-                    <FolderOpen className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[10px] text-muted-foreground">{p.codigo_projeto}</p>
-                      <p className="text-xs font-medium text-foreground truncate">{p.nome_projeto}</p>
-                    </div>
-                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full flex-shrink-0 ${p.status === 'ATIVO' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'}`}>
-                      {p.status}
+          {authorizedProjects.items.length === 0 && authorizedProjects.mode === 'PROJECT_RESTRICTED' ? (
+            <EmptyState
+              compact
+              icon={<FolderOpen className="h-6 w-6" />}
+              title="Nenhum projeto autorizado"
+              description="Contate o administrador."
+            />
+          ) : filteredProjects.length === 0 && projectSearch.trim() ? (
+            <EmptyState
+              compact
+              icon={<FolderOpen className="h-6 w-6" />}
+              title="Nenhum projeto encontrado para a pesquisa informada."
+              action={<Button variant="secondary" size="sm" onClick={() => setProjectSearch('')}>Limpar pesquisa</Button>}
+            />
+          ) : (
+            <ul className="max-h-52 space-y-1 overflow-y-auto">
+              {filteredProjects.map(p => (
+                <li key={p.id}>
+                  <Link to={`/base-instalada/projeto/${p.id}`} className={rowLinkClass}>
+                    <FolderOpen className="h-4 w-4 flex-shrink-0 text-slate-500" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs text-slate-600" title={p.codigo_projeto}>{p.codigo_projeto}</span>
+                      <span className="block truncate text-sm font-medium text-slate-900" title={p.nome_projeto}>{p.nome_projeto}</span>
                     </span>
-                  </button>
-                ))}
-              </div>
-            );
-          })()}
-        </div>
+                    <StatusBadge domain="projeto" status={p.status} className="flex-shrink-0" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         {/* Favoritos */}
-        <div className="bg-white rounded-xl border border-border shadow-sm p-4 space-y-3">
-          <h2 className="text-sm font-bold text-foreground flex items-center gap-2">
-            <Star className="w-4 h-4 text-amber-500" fill="currentColor" /> Meus Favoritos
-          </h2>
+        <section aria-labelledby="home-favoritos" className={`${cardClass} space-y-3 p-4`}>
+          <h2 id="home-favoritos" className={sectionTitleClass}>Meus favoritos</h2>
           {liveFavs.length === 0 ? (
-            <div className="flex flex-col items-center py-6 text-center space-y-2">
-              <Star className="w-8 h-8 text-slate-200" />
-              <p className="text-xs font-semibold text-foreground">Nenhum favorito ainda</p>
-              <p className="text-[10px] text-muted-foreground leading-relaxed">
-                Use a estrela ★ no topo das páginas para fixar seus acessos mais usados.
-              </p>
-            </div>
+            <EmptyState
+              compact
+              icon={<Star className="h-6 w-6" />}
+              title="Nenhum favorito ainda"
+              description="Use a estrela ★ no topo das páginas para fixar seus acessos mais usados."
+            />
           ) : (
-            <div className="space-y-1 max-h-52 overflow-y-auto">
+            <ul className="max-h-52 space-y-1 overflow-y-auto">
               {liveFavs.map(fav => (
-                <div key={fav.id} className="flex items-center gap-1 group">
-                  <button
-                    type="button"
-                    onClick={() => navigate(fav.route)}
-                    className="flex-1 flex items-center gap-2 p-2.5 rounded-lg hover:bg-[#f8fafc] border border-transparent hover:border-border transition-all min-w-0 text-left"
-                  >
-                    <span className="text-primary flex-shrink-0">{getIcon(fav.icon)}</span>
-                    <span className="text-xs font-medium text-foreground truncate">{fav.label}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleFav({ type: 'MENU', key: fav.key, label: fav.label, route: fav.route, moduleName: fav.module_name, icon: fav.icon })}
-                    title="Remover dos favoritos"
-                    className="p-1.5 text-amber-400 hover:text-slate-400 opacity-0 group-hover:opacity-100 transition-all flex-shrink-0 rounded"
-                  >
-                    <Star className="w-3.5 h-3.5" fill="currentColor" />
-                  </button>
-                </div>
+                <li key={fav.id} className="flex items-center gap-1">
+                  <Link to={fav.route} className={cn(rowLinkClass, 'min-w-0 flex-1')}>
+                    <span className="flex-shrink-0 text-slate-500">{getIcon(fav.icon)}</span>
+                    <span className="truncate text-sm font-medium text-slate-900">{fav.label}</span>
+                  </Link>
+                  <IconButton
+                    label={`Remover ${fav.label} dos favoritos`}
+                    icon={<Star fill="currentColor" />}
+                    size="md"
+                    className="text-warning hover:text-slate-700"
+                    disabled={toggling === fav.key}
+                    onClick={() => removeFavorite(fav)}
+                  />
+                </li>
               ))}
-            </div>
+            </ul>
           )}
-        </div>
+        </section>
 
       </div>
     </div>

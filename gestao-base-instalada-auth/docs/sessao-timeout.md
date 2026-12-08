@@ -139,5 +139,5 @@ Para testar inatividade real vs outra aba:
 | `frontend/src/context/AuthContext.tsx` | Armazena `sessionInactivityMinutes` do backend |
 | `frontend/src/layouts/AuthenticatedLayout.tsx` | Integra o hook de timeout |
 | `frontend/src/pages/Login.tsx` | Exibe mensagem de sessão expirada |
-| `backend/src/api/controllers/SecurityController.ts` | CRUD de SESSION_INACTIVITY_MINUTES |
-| `backend/src/api/controllers/AuthController.ts` (`me`) | Inclui `sessionInactivityMinutes` na resposta |
+| `backend-dotnet/src/Techub.BaseInstalada.Api/Controllers/SettingsController.cs` + `Application/Configuracoes/SecuritySettingsService.cs` | CRUD de SESSION_INACTIVITY_MINUTES |
+| `backend-dotnet/src/Techub.BaseInstalada.Api/Controllers/AuthController.cs` (`me`) | Inclui `sessionInactivityMinutes` na resposta |

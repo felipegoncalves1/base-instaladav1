@@ -73,7 +73,8 @@ export class DanfeController {
   static async previewDanfe(req: Request, res: Response): Promise<void> {
     const { xml } = req.body as { xml?: string };
 
-    if (!xml || !xml.trim()) {
+    // typeof: com {"xml": 5} o .trim() lançava fora do try e derrubava o processo
+    if (typeof xml !== 'string' || !xml.trim()) {
       res.status(400).json({ success: false, message: 'XML da NF-e é obrigatório.' });
       return;
     }
@@ -101,7 +102,8 @@ export class DanfeController {
   static async parseNfe(req: Request, res: Response): Promise<void> {
     const { xml } = req.body as { xml?: string };
 
-    if (!xml || !xml.trim()) {
+    // typeof: com {"xml": 5} o .trim() lançava fora do try e derrubava o processo
+    if (typeof xml !== 'string' || !xml.trim()) {
       res.status(400).json({ success: false, message: 'XML da NF-e é obrigatório.' });
       return;
     }

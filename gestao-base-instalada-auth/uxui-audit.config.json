@@ -1,0 +1,34 @@
+{
+  "baseUrl": "http://localhost:5173",
+  "routes": [
+    { "name": "home", "path": "/" },
+    { "name": "dashboard", "path": "/dashboard" },
+    { "name": "base-instalada", "path": "/base-instalada" },
+    { "name": "base-instalada-geral", "path": "/base-instalada/geral" },
+    { "name": "ativos", "path": "/ativos" },
+    { "name": "projetos", "path": "/projetos" },
+    { "name": "contratos", "path": "/contratos" },
+    { "name": "clientes", "path": "/clientes" },
+    { "name": "localidades", "path": "/localidades" },
+    { "name": "cadastros-filiais", "path": "/cadastros/filiais" },
+    { "name": "cadastros-tipos-ativo", "path": "/cadastros/tipos-ativo" },
+    { "name": "aprovacoes-usuarios", "path": "/aprovacoes/usuarios" },
+    { "name": "settings-users", "path": "/settings/users" },
+    { "name": "settings-roles", "path": "/settings/roles" },
+    { "name": "settings-bus", "path": "/settings/bus" },
+    { "name": "settings-auth", "path": "/settings/auth" },
+    { "name": "settings-audit", "path": "/settings/audit" },
+    { "name": "eventos-dominio", "path": "/eventos-dominio" },
+    { "name": "integracoes-escopo", "path": "/integracoes/escopo-contratado" },
+    { "name": "webhooks-eventos", "path": "/webhooks/eventos" }
+  ],
+  "viewports": [
+    { "name": "mobile", "width": 390, "height": 844 },
+    { "name": "desktop", "width": 1440, "height": 900 }
+  ],
+  "storageState": null,
+  "fullPage": true,
+  "waitMs": 800,
+  "waitUntil": "networkidle",
+  "outDir": ".uxui-audit-runs"
+}

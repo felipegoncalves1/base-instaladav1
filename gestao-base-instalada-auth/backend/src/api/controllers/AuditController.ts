@@ -1,17 +1,18 @@
 import { Response } from 'express';
 import db from '../../config/db';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { AuditService } from '../../services/AuditService';
 import { sanitizePayload } from '../../utils/sensitiveData';
+import { AUDIT_LIST_PAGINATION, resolvePagination } from '../../services/UserAdminRules';
 
 export class AuditController {
   public static async list(req: AuthenticatedRequest, res: Response): Promise<void> {
     const { user_id, action, date_from, date_to, page, limit } = req.query;
 
-    const p = page ? parseInt(page as string, 10) : 1;
-    const l = limit ? parseInt(limit as string, 10) : 20;
-    const offset = (p - 1) * l;
+    // page/limit inválidos ou ≤ 0 viram o padrão (antes, page=0 fazia o Knex lançar erro técnico
+    // e limit=abc trazia a trilha inteira); limite com teto.
+    const { page: p, limit: l, offset } = resolvePagination(page, limit, AUDIT_LIST_PAGINATION);
 
     try {
       const query = db('audit_logs');
@@ -33,7 +34,7 @@ export class AuditController {
       }
 
       const totalRes = await query.clone().count('* as count').first();
-      const total = totalRes ? (totalRes.count as number) : 0;
+      const total = totalRes ? Number(totalRes.count) : 0;
 
       const logs = await query
         .select(
@@ -53,6 +54,7 @@ export class AuditController {
           'created_at'
         )
         .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
         .limit(l)
         .offset(offset);
 
@@ -114,7 +116,7 @@ export class AuditController {
         limit: l
       }, 'Logs de auditoria carregados com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar logs de auditoria.');
+      sendServiceError(res, err, 'Erro ao carregar logs de auditoria.', 400);
     }
   }
 }

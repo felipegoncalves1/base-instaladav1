@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { LocalidadesService } from '../../services/LocalidadesService';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 
 export class LocalidadesController {
@@ -25,7 +25,7 @@ export class LocalidadesController {
 
       sendSuccess(res, result, 'Localidades listadas com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar localidades.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar localidades.');
     }
   }
 
@@ -36,7 +36,7 @@ export class LocalidadesController {
       const loc   = await LocalidadesService.getLocalidadeById(Number(req.params.id), buId, scope);
       sendSuccess(res, loc, 'Localidade carregada.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar localidade.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao carregar localidade.');
     }
   }
 
@@ -48,7 +48,7 @@ export class LocalidadesController {
       );
       sendSuccess(res, result, 'Localidade criada com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao criar localidade.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao criar localidade.');
     }
   }
 
@@ -60,7 +60,7 @@ export class LocalidadesController {
       );
       sendSuccess(res, null, 'Localidade atualizada com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar localidade.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao atualizar localidade.');
     }
   }
 
@@ -72,7 +72,7 @@ export class LocalidadesController {
       );
       sendSuccess(res, null, 'Localidade excluída com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao excluir localidade.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao excluir localidade.');
     }
   }
 }

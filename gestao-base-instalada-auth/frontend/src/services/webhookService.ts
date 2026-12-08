@@ -88,6 +88,9 @@ export interface ListDeliveriesParams {
   page?: number;
   pageSize?: number;
   status?: string;
+  /** Busca única (contém): tipo do evento, ID do evento e nome do webhook. */
+  search?: string;
+  /** Filtro antigo de texto (o servidor ainda aceita; a tela usa a busca única). */
   eventType?: string;
   subscriptionId?: number;
   correlationId?: string;

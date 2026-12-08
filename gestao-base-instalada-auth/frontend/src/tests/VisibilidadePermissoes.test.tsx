@@ -2,14 +2,14 @@
  * VisibilidadePermissoes.test.tsx
  *
  * Testes visuais de permissões por perfil:
- * - Visualizador NÃO vê botões Novo/Editar/Cancelar
+ * - Visualizador NÃO vê botões Novo/Editar/Cancelar/Excluir e tem a coluna "Ações" alinhada
  * - Operador NÃO vê botões de delete onde não tem permissão
  * - Administrador vê todos os botões
  * - Troca de BU limpa filtros na Base Instalada
  * - Dashboard renderiza valores grandes sem quebrar
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 // ─── Mock auth contexts ────────────────────────────────────────────────────────
@@ -62,7 +62,8 @@ vi.mock('../services/ativosService', () => ({
   },
 }));
 
-vi.mock('../services/projetosService', () => ({
+vi.mock('../services/projetosService', async importOriginal => ({
+  ...(await importOriginal<typeof import('../services/projetosService')>()),
   projetosService: {
     list: vi.fn().mockResolvedValue({ data: { data: { data: [
       { id: 1, codigo_projeto: 'PJ-001', nome_projeto: 'Projeto Teste', status: 'ATIVO', segmento: null, data_inicio: null, data_fim: null }
@@ -101,32 +102,52 @@ function renderPage(Page: React.FC, permissions: any[]) {
   return render(<MemoryRouter><Page /></MemoryRouter>);
 }
 
+/** UX-034: o cabeçalho e cada linha têm o mesmo número de células. */
+function expectAlignedColumns(tableName: string) {
+  const table = screen.getByRole('table', { name: tableName });
+  const headerCells = within(table).getAllByRole('columnheader');
+  const rows = within(table).getAllByRole('row').slice(1);
+  expect(rows.length).toBeGreaterThan(0);
+  rows.forEach(row => expect(within(row).getAllByRole('cell')).toHaveLength(headerCells.length));
+  return headerCells;
+}
+
 // ─── Visualizador — Ativos ────────────────────────────────────────────────────
 
 describe('Visualizador — Ativos', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('não exibe botão Novo', async () => {
+  it('não exibe botão Novo ativo', async () => {
     renderPage(Ativos, VIEWER_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
-    expect(screen.queryByRole('button', { name: /^novo$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /novo ativo/i })).not.toBeInTheDocument();
   });
 
-  it('não exibe botão Editar (title)', async () => {
+  it('não exibe botão Editar', async () => {
     renderPage(Ativos, VIEWER_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Editar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar ativo/i })).not.toBeInTheDocument();
   });
 
-  it('não exibe botão Inativar (title)', async () => {
+  it('não exibe ação destrutiva (Baixar/Inativar)', async () => {
     renderPage(Ativos, VIEWER_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Inativar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /baixar ativo|reverter baixa|inativar/i })).not.toBeInTheDocument();
   });
 
   it('exibe a lista corretamente (can_read=true)', async () => {
     renderPage(Ativos, VIEWER_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
+  });
+
+  it('coluna "Ações" alinhada e só com "Ver dossiê" (UX-034)', async () => {
+    renderPage(Ativos, VIEWER_PERMS('ativos'));
+    await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
+    const headers = expectAlignedColumns('Lista de ativos');
+    expect(headers[headers.length - 1]).toHaveTextContent('Ações');
+    const row = screen.getByText('Ativo Teste').closest('tr')!;
+    const actionCell = within(row).getAllByRole('cell').pop()!;
+    expect(within(actionCell).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Ver dossiê do ativo Ativo Teste']);
   });
 });
 
@@ -135,20 +156,26 @@ describe('Visualizador — Ativos', () => {
 describe('Administrador — Ativos', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('exibe botão Novo', async () => {
+  it('exibe botão Novo ativo', async () => {
     renderPage(Ativos, ADMIN_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
-    expect(screen.getByRole('button', { name: /^novo$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Novo ativo' })).toBeInTheDocument();
   });
 
   it('exibe botão Editar', async () => {
     renderPage(Ativos, ADMIN_PERMS('ativos'));
-    await waitFor(() => { expect(screen.getByTitle('Editar')).toBeInTheDocument(); });
+    expect(await screen.findByRole('button', { name: 'Editar ativo Ativo Teste' })).toBeInTheDocument();
   });
 
-  it('exibe botão Inativar', async () => {
+  it('exibe botão Baixar ativo', async () => {
     renderPage(Ativos, ADMIN_PERMS('ativos'));
-    await waitFor(() => { expect(screen.getByTitle('Inativar')).toBeInTheDocument(); });
+    expect(await screen.findByRole('button', { name: 'Baixar ativo Ativo Teste' })).toBeInTheDocument();
+  });
+
+  it('colunas alinhadas com todas as ações', async () => {
+    renderPage(Ativos, ADMIN_PERMS('ativos'));
+    await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
+    expectAlignedColumns('Lista de ativos');
   });
 });
 
@@ -157,21 +184,21 @@ describe('Administrador — Ativos', () => {
 describe('Operador — Ativos (sem can_delete)', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('exibe botão Novo (can_create=true)', async () => {
+  it('exibe botão Novo ativo (can_create=true)', async () => {
     renderPage(Ativos, OPERATOR_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
-    expect(screen.getByRole('button', { name: /^novo$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Novo ativo' })).toBeInTheDocument();
   });
 
   it('exibe botão Editar (can_update=true)', async () => {
     renderPage(Ativos, OPERATOR_PERMS('ativos'));
-    await waitFor(() => { expect(screen.getByTitle('Editar')).toBeInTheDocument(); });
+    expect(await screen.findByRole('button', { name: 'Editar ativo Ativo Teste' })).toBeInTheDocument();
   });
 
-  it('NÃO exibe botão Inativar (can_delete=false)', async () => {
+  it('NÃO exibe botão Baixar ativo (can_delete=false)', async () => {
     renderPage(Ativos, OPERATOR_PERMS('ativos'));
     await waitFor(() => { expect(screen.getByText('Ativo Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Inativar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /baixar ativo/i })).not.toBeInTheDocument();
   });
 });
 
@@ -180,22 +207,22 @@ describe('Operador — Ativos (sem can_delete)', () => {
 describe('Visualizador — Projetos', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('não exibe botão Novo', async () => {
+  it('não exibe botão Novo projeto', async () => {
     renderPage(Projetos, VIEWER_PERMS('projetos'));
     await waitFor(() => { expect(screen.getByText('Projeto Teste')).toBeInTheDocument(); });
-    expect(screen.queryByRole('button', { name: /^novo$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /novo projeto/i })).not.toBeInTheDocument();
   });
 
   it('não exibe botão Editar', async () => {
     renderPage(Projetos, VIEWER_PERMS('projetos'));
     await waitFor(() => { expect(screen.getByText('Projeto Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Editar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar projeto/i })).not.toBeInTheDocument();
   });
 
-  it('não exibe botão Cancelar', async () => {
+  it('não exibe botão Cancelar projeto', async () => {
     renderPage(Projetos, VIEWER_PERMS('projetos'));
     await waitFor(() => { expect(screen.getByText('Projeto Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Cancelar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancelar projeto/i })).not.toBeInTheDocument();
   });
 });
 
@@ -204,16 +231,25 @@ describe('Visualizador — Projetos', () => {
 describe('Visualizador — Contratos', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('não exibe botão Novo', async () => {
+  it('não exibe botão Novo contrato', async () => {
     renderPage(Contratos, VIEWER_PERMS('contratos'));
     await waitFor(() => { expect(screen.getByText('CTR-001')).toBeInTheDocument(); });
-    expect(screen.queryByRole('button', { name: /^novo$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /novo contrato/i })).not.toBeInTheDocument();
   });
 
-  it('não exibe botão Editar', async () => {
+  it('não exibe botões Editar e Cancelar contrato', async () => {
     renderPage(Contratos, VIEWER_PERMS('contratos'));
     await waitFor(() => { expect(screen.getByText('CTR-001')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Editar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar contrato/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancelar contrato/i })).not.toBeInTheDocument();
+  });
+
+  it('coluna "Ações" alinhada e só com "Ver dossiê" (UX-034)', async () => {
+    renderPage(Contratos, VIEWER_PERMS('contratos'));
+    await waitFor(() => { expect(screen.getByText('CTR-001')).toBeInTheDocument(); });
+    const headers = expectAlignedColumns('Lista de contratos e aditivos');
+    expect(headers[headers.length - 1]).toHaveTextContent('Ações');
+    expect(screen.getByRole('button', { name: 'Ver dossiê do contrato CTR-001' })).toBeInTheDocument();
   });
 });
 
@@ -222,22 +258,22 @@ describe('Visualizador — Contratos', () => {
 describe('Visualizador — Clientes', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('não exibe botão Novo', async () => {
+  it('não exibe botão Novo cliente', async () => {
     renderPage(Clientes, VIEWER_PERMS('clientes'));
     await waitFor(() => { expect(screen.getByText('Cliente Teste')).toBeInTheDocument(); });
-    expect(screen.queryByRole('button', { name: /^novo$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /novo cliente/i })).not.toBeInTheDocument();
   });
 
   it('não exibe botão Editar', async () => {
     renderPage(Clientes, VIEWER_PERMS('clientes'));
     await waitFor(() => { expect(screen.getByText('Cliente Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Editar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar cliente/i })).not.toBeInTheDocument();
   });
 
-  it('não exibe botão Inativar', async () => {
+  it('não exibe ação destrutiva (Excluir/Inativar)', async () => {
     renderPage(Clientes, VIEWER_PERMS('clientes'));
     await waitFor(() => { expect(screen.getByText('Cliente Teste')).toBeInTheDocument(); });
-    expect(screen.queryByTitle('Inativar')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /excluir cliente|inativar/i })).not.toBeInTheDocument();
   });
 
   it('exibe a lista (can_read=true)', async () => {
@@ -251,21 +287,21 @@ describe('Visualizador — Clientes', () => {
 describe('Estado sem BU ativa', () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
-  it('Ativos exibe mensagem "Nenhuma Business Unit ativa"', () => {
+  it('Ativos exibe mensagem "Nenhuma empresa ativa"', () => {
     vi.mocked(useAuth).mockReturnValue({
       activeBU: null, permissions: [], user: { name: 'Test', login: 'test', businessUnits: [] },
       logout: vi.fn(), selectBU: vi.fn(), requiresBusinessUnitSelection: false, token: 'tok', loading: false,
     } as any);
     render(<MemoryRouter><Ativos /></MemoryRouter>);
-    expect(screen.getByText('Nenhuma Business Unit ativa')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma empresa ativa')).toBeInTheDocument();
   });
 
-  it('Projetos exibe mensagem "Nenhuma Business Unit ativa"', () => {
+  it('Projetos exibe mensagem "Nenhuma empresa ativa" (bloco B03)', () => {
     vi.mocked(useAuth).mockReturnValue({
       activeBU: null, permissions: [], user: { name: 'Test', login: 'test', businessUnits: [] },
       logout: vi.fn(), selectBU: vi.fn(), requiresBusinessUnitSelection: false, token: 'tok', loading: false,
     } as any);
     render(<MemoryRouter><Projetos /></MemoryRouter>);
-    expect(screen.getByText('Nenhuma Business Unit ativa')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma empresa ativa')).toBeInTheDocument();
   });
 });

@@ -1,7 +1,9 @@
 import db from '../config/db';
 import { AuditService } from './AuditService';
 import { computeFieldChanges } from '../utils/domainEventDiff';
+import { CNPJ_DV_MESSAGE, CNPJ_FORMAT_MESSAGE, isCnpjFormat, isValidCnpj, normalizeCnpj } from '../utils/cnpj';
 import type { OperationalScope } from './OperationalScopeService';
+import { versionedUpdate } from '../utils/concurrency';
 
 export interface ListClientesParams {
   page?: number;
@@ -44,13 +46,18 @@ function resolvePage(p?: number): number { return p && p > 0 ? p : 1; }
 function resolvePageSize(ps?: number): number { return Math.min(ps && ps > 0 ? ps : 10, 100); }
 function resolveSort(raw?: string): string { return raw && ALLOWED_SORT.includes(raw) ? raw : 'razao_social'; }
 
-function normalizeCnpj(cnpj: string): string {
-  return cnpj.replace(/[\.\-\/\s]/g, '');
-}
-
-// Validates 14-digit format only. Full check-digit validation is a future enhancement.
-function isValidCnpjFormat(cnpj: string): boolean {
-  return /^\d{14}$/.test(normalizeCnpj(cnpj));
+/**
+ * CNPJ numérico ou alfanumérico. O formato é sempre conferido; os dígitos
+ * verificadores só quando o CNPJ é novo ou alterado — cadastros antigos com DV
+ * fora do padrão continuam editáveis nos outros campos.
+ */
+function assertCnpj(cnpj: string, checkDigits: boolean): void {
+  if (!isCnpjFormat(cnpj)) {
+    throw Object.assign(new Error(CNPJ_FORMAT_MESSAGE), { status: 400, field: 'cnpj' });
+  }
+  if (checkDigits && !isValidCnpj(cnpj)) {
+    throw Object.assign(new Error(CNPJ_DV_MESSAGE), { status: 400, field: 'cnpj' });
+  }
 }
 
 export class ClientesService {
@@ -155,17 +162,15 @@ export class ClientesService {
     ua?: string
   ): Promise<{ id: number }> {
     const razaoSocial = (payload.razao_social || '').trim();
-    if (!razaoSocial) throw Object.assign(new Error('Razão social é obrigatória.'), { status: 400 });
+    if (!razaoSocial) throw Object.assign(new Error('Razão social é obrigatória.'), { status: 400, field: 'razao_social' });
 
     const rawCnpj = (payload.cnpj || '').trim();
-    if (!rawCnpj) throw Object.assign(new Error('CNPJ é obrigatório.'), { status: 400 });
+    if (!rawCnpj) throw Object.assign(new Error('CNPJ é obrigatório.'), { status: 400, field: 'cnpj' });
     const cnpj = normalizeCnpj(rawCnpj);
-    if (!isValidCnpjFormat(cnpj)) {
-      throw Object.assign(new Error('CNPJ inválido. Informe 14 dígitos numéricos.'), { status: 400 });
-    }
+    assertCnpj(cnpj, true);
 
     const endereco = (payload.endereco || '').trim();
-    if (!endereco) throw Object.assign(new Error('Endereço é obrigatório.'), { status: 400 });
+    if (!endereco) throw Object.assign(new Error('Endereço é obrigatório.'), { status: 400, field: 'endereco' });
 
     await this.validateUniqueCnpjEndereco(businessUnitId, cnpj, endereco);
 
@@ -222,7 +227,7 @@ export class ClientesService {
 
     if (payload.razao_social !== undefined) {
       const razaoSocial = (payload.razao_social || '').trim();
-      if (!razaoSocial) throw Object.assign(new Error('Razão social é obrigatória.'), { status: 400 });
+      if (!razaoSocial) throw Object.assign(new Error('Razão social é obrigatória.'), { status: 400, field: 'razao_social' });
       updates.razao_social = razaoSocial;
     }
 
@@ -235,18 +240,16 @@ export class ClientesService {
 
     if (payload.cnpj !== undefined) {
       const rawCnpj = (payload.cnpj || '').trim();
-      if (!rawCnpj) throw Object.assign(new Error('CNPJ é obrigatório.'), { status: 400 });
+      if (!rawCnpj) throw Object.assign(new Error('CNPJ é obrigatório.'), { status: 400, field: 'cnpj' });
       const cnpj = normalizeCnpj(rawCnpj);
-      if (!isValidCnpjFormat(cnpj)) {
-        throw Object.assign(new Error('CNPJ inválido. Informe 14 dígitos numéricos.'), { status: 400 });
-      }
+      assertCnpj(cnpj, cnpj !== normalizeCnpj(row.cnpj ?? ''));
       targetCnpj = cnpj;
       updates.cnpj = cnpj;
     }
 
     if (payload.endereco !== undefined) {
       const endereco = (payload.endereco || '').trim();
-      if (!endereco) throw Object.assign(new Error('Endereço é obrigatório.'), { status: 400 });
+      if (!endereco) throw Object.assign(new Error('Endereço é obrigatório.'), { status: 400, field: 'endereco' });
       targetEndereco = endereco;
       updates.endereco = endereco;
     }
@@ -268,7 +271,7 @@ export class ClientesService {
     }
 
     if (Object.keys(updates).length > 0) {
-      await db('clientes').where({ id }).update(updates);
+      await versionedUpdate(db, 'clientes', { id }, (payload as any).version, updates);
 
       await AuditService.log({
         actorUserId:    actorId,
@@ -580,7 +583,7 @@ export class ClientesService {
       .whereNull('deleted_at');
     if (excludeId) query.whereNot({ id: excludeId });
     const dup = await query.first();
-    if (dup) throw Object.assign(new Error('CNPJ e endereço já cadastrados para esta Business Unit.'), { status: 400 });
+    if (dup) throw Object.assign(new Error('CNPJ e endereço já cadastrados para esta Business Unit.'), { status: 400, field: 'cnpj' });
   }
 
   private static async validateProjetoForVinculo(
@@ -594,10 +597,10 @@ export class ClientesService {
       .first();
 
     if (!projeto) {
-      throw Object.assign(new Error('Projeto não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+      throw Object.assign(new Error('Projeto não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'projeto_id' });
     }
     if (projeto.status !== 'ATIVO') {
-      throw Object.assign(new Error('O projeto informado não está ativo.'), { status: 400 });
+      throw Object.assign(new Error('O projeto informado não está ativo.'), { status: 400, field: 'projeto_id' });
     }
     if (scope.accessMode === 'PROJECT_RESTRICTED' && !scope.allowedProjectIds.includes(projetoId)) {
       throw Object.assign(new Error('Acesso não autorizado ao projeto informado.'), { status: 403 });
@@ -615,10 +618,10 @@ export class ClientesService {
       .first();
 
     if (!contrato) {
-      throw Object.assign(new Error('Contrato não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+      throw Object.assign(new Error('Contrato não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'contrato_id' });
     }
     if (contrato.status !== 'ATIVO') {
-      throw Object.assign(new Error('O contrato informado não está ativo.'), { status: 400 });
+      throw Object.assign(new Error('O contrato informado não está ativo.'), { status: 400, field: 'contrato_id' });
     }
     if (scope.accessMode === 'PROJECT_RESTRICTED' && !scope.allowedProjectIds.includes(Number(contrato.projeto_id))) {
       throw Object.assign(new Error('Acesso não autorizado ao contrato informado.'), { status: 403 });

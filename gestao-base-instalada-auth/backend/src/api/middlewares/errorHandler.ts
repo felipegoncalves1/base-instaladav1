@@ -16,6 +16,12 @@ function sanitizeMessage(err: any): string {
 }
 
 export function errorHandler(err: any, req: Request, res: Response, next: NextFunction): void {
+  // Resposta já enviada (erro depois do send): o handler padrão do Express encerra a conexão.
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   const requestId = res.locals.requestContext?.requestId ?? null;
   const correlationId = res.locals.requestContext?.correlationId ?? null;
 

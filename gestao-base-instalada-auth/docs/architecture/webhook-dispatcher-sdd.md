@@ -1,5 +1,7 @@
 # Webhook Dispatcher — SDD (Specification Driven Development)
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** especificação de junho (lote BI-02/03), implementada primeiro no Node e portada para o Worker .NET (ADR-025, ADR-027); o comportamento descrito continua valendo. Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../../backend-dotnet/docs/mapa-node-dotnet.md).
+
 **Projeto:** Gestão Base Instalada  
 **Lote:** BI-02 / BI-03  
 **Status:** Implementado  

@@ -28,7 +28,7 @@ const CICLO_COM_FISCAL = {
   cliente_id: 10, cliente_nome: 'Empresa XYZ',
   projeto_id: 20, codigo_projeto: 'ALPHA-001', nome_projeto: 'Alpha',
   contrato_id: 30, numero_contrato: 'CTR-001',
-  localidade_id: 40, localidade_nome: 'SP-001', localidade_cidade: 'São Paulo', localidade_estado: 'SP',
+  cliente_codigo_terceiros: '000100/01', cliente_nome_fantasia: 'Loja Paulista', cliente_cidade: 'São Paulo', cliente_uf: 'SP',
   ciclo_created_at: '2026-01-01T00:00:00Z',
   // fiscal
   nf_saida: 'NF-2026-0042', nf_saida_serie: '1',
@@ -46,7 +46,7 @@ const CICLO_SEM_FISCAL = {
   cliente_id: 10, cliente_nome: 'Empresa XYZ',
   projeto_id: null, codigo_projeto: null, nome_projeto: null,
   contrato_id: null, numero_contrato: null,
-  localidade_id: null, localidade_nome: null, localidade_cidade: null, localidade_estado: null,
+  cliente_codigo_terceiros: null, cliente_nome_fantasia: null, cliente_cidade: null, cliente_uf: null,
   ciclo_created_at: '2025-01-01T00:00:00Z',
   nf_saida: null, nf_saida_serie: null,
   filial_saida_codigo: null, filial_saida_nome: null,
@@ -64,12 +64,12 @@ function makeDossie(cicloAtual: typeof CICLO_COM_FISCAL, historico: any[] = []) 
       },
       summary: {
         totalCiclos: 1 + historico.length, hasCicloAtual: true, clienteAtual: 'Empresa XYZ',
-        projetoAtual: 'Alpha', contratoAtual: 'CTR-001', localidadeAtual: 'SP-001',
+        projetoAtual: 'Alpha', contratoAtual: 'CTR-001', lojaAtual: '000100/01 — Loja Paulista',
         ultimaMovimentacao: '2026-05-01T10:00:00Z', statusOperacionalAtual: 'ATIVO',
       },
       cicloAtual,
       historicoCiclos: historico,
-      relacionamentos: { clientes: [], projetos: [], contratos: [], localidades: [] },
+      relacionamentos: { clientes: [], projetos: [], contratos: [], lojas: [] },
       eventos: [], auditoria: [],
     }},
   };
@@ -99,7 +99,7 @@ describe('AtivoDossie — Dados Fiscais', () => {
     vi.mocked(api.get).mockResolvedValue(makeDossie(CICLO_COM_FISCAL));
     renderPage();
     await waitFor(() => {
-      expect(screen.getByText('Dados Fiscais')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Dados fiscais' })).toBeInTheDocument();
     });
   });
 
@@ -149,7 +149,7 @@ describe('AtivoDossie — Dados Fiscais', () => {
     await waitFor(() => {
       expect(screen.getByText('BI-2026-000101')).toBeInTheDocument();
     });
-    expect(screen.queryByText('Dados Fiscais')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Dados fiscais/i)).not.toBeInTheDocument();
   });
 
   it('não exibe badge de anexos quando total_anexos = 0', async () => {
@@ -165,7 +165,7 @@ describe('AtivoDossie — Dados Fiscais', () => {
     vi.mocked(api.get).mockResolvedValue(makeDossie(CICLO_COM_FISCAL));
     renderPage();
     await waitFor(() => {
-      // fmtDate formats as DD/MM/YYYY
+      // formatDate → dd/mm/aaaa
       expect(screen.getByText('15/01/2026')).toBeInTheDocument();
     });
   });

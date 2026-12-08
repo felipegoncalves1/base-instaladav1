@@ -24,6 +24,11 @@ export class AppError extends Error {
   }
 }
 
+/** Erro de validação ligado a um campo do formulário (o front mostra a mensagem no campo). */
+export function fieldError(field: string, message: string, status = 400, code = 'VALIDATION_ERROR'): AppError {
+  return new AppError(message, { code, status, details: [{ field, message }] });
+}
+
 export function isAppError(error: unknown): error is AppError {
   return error instanceof AppError;
 }

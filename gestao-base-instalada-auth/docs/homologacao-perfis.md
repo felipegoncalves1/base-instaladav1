@@ -1,5 +1,7 @@
 # Homologação Funcional por Perfil de Usuário
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** os perfis abaixo vinham do seed de homologação do Knex (backend Node, desligado). No .NET os perfis e contas vêm da carga do banco e da tela de usuários ([seeds.md](seeds.md)); a matriz de permissões continua válida como referência. Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md).
+
 ## Perfis testados
 
 | Perfil | Papel (role) | Escopo | Seed |

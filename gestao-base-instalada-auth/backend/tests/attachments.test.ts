@@ -191,9 +191,9 @@ describe('AttachmentsService.list', () => {
     expect(result.every((r: any) => r.category === 'NF_PDF')).toBe(true);
   });
 
-  test('não retorna anexos de outra BU', async () => {
-    const result = await AttachmentsService.list({ entityType: 'CICLO', entityId: cicloId, buId: buOtherId });
-    expect(result.length).toBe(0);
+  test('não retorna anexos de outra BU (ciclo de outra BU → 404)', async () => {
+    await expect(AttachmentsService.list({ entityType: 'CICLO', entityId: cicloId, buId: buOtherId }))
+      .rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -208,7 +208,7 @@ describe('AttachmentsService.remove', () => {
       originalFileName: 'del.pdf', mimeType: 'application/pdf',
       buffer: pdfBuf, buId, actorId,
     });
-    await AttachmentsService.remove(att.id, buId, actorId);
+    await AttachmentsService.remove(att.id, cicloId, buId, actorId);
     await expect(AttachmentsService.getById(att.id, buId)).rejects.toMatchObject({ status: 404 });
   });
 
@@ -218,7 +218,7 @@ describe('AttachmentsService.remove', () => {
       originalFileName: 'sec.pdf', mimeType: 'application/pdf',
       buffer: pdfBuf, buId, actorId,
     });
-    await expect(AttachmentsService.remove(att.id, buOtherId, actorId)).rejects.toMatchObject({ status: 404 });
+    await expect(AttachmentsService.remove(att.id, cicloId, buOtherId, actorId)).rejects.toMatchObject({ status: 404 });
   });
 });
 

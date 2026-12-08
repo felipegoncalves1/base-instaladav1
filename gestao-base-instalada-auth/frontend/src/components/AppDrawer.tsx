@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useMemo, useRef } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useUnsavedChangesGuard, type DiscardTexts } from '../hooks/useUnsavedChangesGuard';
+import { AppDialogContext, focusInitialElement, isEscapeFromNestedPopup, isEventFromToaster } from './ui/DialogParts';
+import { cn } from '../lib/utils';
 
 type DrawerSize = 'md' | 'lg' | 'xl';
 
@@ -19,8 +23,24 @@ export interface AppDrawerProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   closeOnEsc?: boolean;
+  /** Há alterações não salvas: fechar (Esc, fundo, X, DialogCancelButton) pede confirmação (UX-014). */
+  isDirty?: boolean;
+  /** Desliga a confirmação (false) ou personaliza os textos. Padrão: confirma quando isDirty. */
+  confirmOnClose?: boolean | DiscardTexts;
+  /** Fechar ao clicar no fundo (padrão: true; com alterações, pede confirmação). */
+  closeOnOverlay?: boolean;
+  /** Elemento que recebe o foco ao abrir (padrão: primeiro campo do corpo). */
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /** Ações extras no cabeçalho, à esquerda do botão Fechar. */
+  headerActions?: React.ReactNode;
+  bodyClassName?: string;
 }
 
+/**
+ * Painel lateral para criar/editar entidades (Radix Dialog): foco preso,
+ * foco inicial no primeiro campo, Esc, devolução do foco ao gatilho e
+ * proteção de alterações não salvas.
+ */
 export const AppDrawer: React.FC<AppDrawerProps> = ({
   open,
   onClose,
@@ -30,77 +50,90 @@ export const AppDrawer: React.FC<AppDrawerProps> = ({
   children,
   footer,
   closeOnEsc = true,
+  isDirty = false,
+  confirmOnClose = true,
+  closeOnOverlay = true,
+  initialFocusRef,
+  headerActions,
+  bodyClassName,
 }) => {
-  const handleEsc = useCallback((e: KeyboardEvent) => {
-    if (e.key === 'Escape' && closeOnEsc) onClose();
-  }, [closeOnEsc, onClose]);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const guardEnabled = open && isDirty && confirmOnClose !== false;
+  const guard = useUnsavedChangesGuard(guardEnabled, {
+    texts: typeof confirmOnClose === 'object' ? confirmOnClose : undefined,
+  });
 
-  useEffect(() => {
-    if (!open) return;
-    document.addEventListener('keydown', handleEsc);
-    const prev = document.body.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', handleEsc);
-      document.documentElement.style.overflow = '';
-      document.body.style.overflow = prev;
-    };
-  }, [open, handleEsc]);
+  useBodyScrollLock(open);
 
-  if (!open) return null;
+  const { confirmDiscard } = guard;
+  const requestClose = useCallback(() => {
+    confirmDiscard(onClose);
+  }, [confirmDiscard, onClose]);
 
-  const drawer = (
-    <div
-      className="fixed inset-0 z-[1000] overflow-hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="app-drawer-title"
-    >
-      {/* Full-screen overlay */}
-      <div
-        className="absolute inset-0 bg-black/30 backdrop-blur-[2px]"
-        style={{ minHeight: '100dvh' }}
-        aria-hidden="true"
-        onClick={onClose}
-      />
+  const ctx = useMemo(() => ({ requestClose }), [requestClose]);
 
-      {/* Drawer panel — slides in from right, full height */}
-      <div
-        className={`absolute right-0 top-0 bottom-0 ${WIDTHS[size]} bg-white flex flex-col shadow-[-12px_0_48px_rgba(0,0,0,0.12)] border-l border-slate-200 animate-slide-in-right`}
-        style={{ height: '100dvh' }}
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-start justify-between px-6 py-5 border-b border-slate-100 flex-shrink-0 bg-white">
-          <div className="min-w-0 mr-4">
-            <h2 id="app-drawer-title" className="text-base font-semibold text-slate-800 leading-snug">{title}</h2>
-            {description && <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{description}</p>}
-          </div>
-          <button
-            type="button"
-            aria-label="Fechar"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition flex-shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay
+          className="fixed inset-0 z-[1000] bg-slate-950/30 backdrop-blur-[2px] animate-fade-in"
+          style={{ minHeight: '100dvh' }}
+        />
+        <Dialog.Content
+          ref={contentRef}
+          aria-modal="true"
+          {...(description ? {} : { 'aria-describedby': undefined })}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            focusInitialElement(bodyRef.current, contentRef.current, initialFocusRef?.current);
+          }}
+          onEscapeKeyDown={(e) => { if (!closeOnEsc || isEscapeFromNestedPopup(e)) e.preventDefault(); }}
+          onPointerDownOutside={(e) => { if (!closeOnOverlay || isEventFromToaster(e)) e.preventDefault(); }}
+          onInteractOutside={(e) => { if (!closeOnOverlay || isEventFromToaster(e)) e.preventDefault(); }}
+          className={cn(
+            'fixed bottom-0 right-0 top-0 z-[1000] flex flex-col border-l border-slate-200 bg-white shadow-[-12px_0_48px_rgba(15,23,42,0.14)] animate-slide-in-right focus:outline-none',
+            WIDTHS[size],
+          )}
+          style={{ height: '100dvh' }}
+        >
+          <AppDialogContext.Provider value={ctx}>
+            {/* Header */}
+            <div className="flex flex-shrink-0 items-start justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
+              <div className="min-w-0">
+                <Dialog.Title className="text-lg font-semibold leading-snug text-slate-900">{title}</Dialog.Title>
+                {description && (
+                  <Dialog.Description className="mt-0.5 text-sm leading-relaxed text-slate-600">{description}</Dialog.Description>
+                )}
+              </div>
+              <div className="flex flex-shrink-0 items-center gap-1">
+                {headerActions}
+                <button
+                  type="button"
+                  aria-label="Fechar painel"
+                  onClick={requestClose}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
 
-        {/* Body — internal scroll */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 min-h-0">
-          {children}
-        </div>
+            {/* Body — rolagem interna */}
+            <div ref={bodyRef} className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', bodyClassName)}>
+              {children}
+            </div>
 
-        {/* Footer */}
-        {footer && (
-          <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex-shrink-0">
-            {footer}
-          </div>
-        )}
-      </div>
-    </div>
+            {/* Footer */}
+            {footer && (
+              <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50 px-6 py-4">
+                {footer}
+              </div>
+            )}
+          </AppDialogContext.Provider>
+        </Dialog.Content>
+      </Dialog.Portal>
+      {guard.dialog}
+    </Dialog.Root>
   );
-
-  return createPortal(drawer, document.body);
 };

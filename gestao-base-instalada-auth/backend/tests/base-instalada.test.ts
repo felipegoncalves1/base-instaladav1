@@ -223,7 +223,7 @@ describe('BaseInstalada - Criação', () => {
         ativo_id: aId,
         monitoramento: 'NAO',
       }, scope(), actorId)
-    ).rejects.toMatchObject({ message: 'Motivo de monitoramento é obrigatório quando monitoramento = NAO.' });
+    ).rejects.toMatchObject({ message: 'Informe o motivo quando o monitoramento for “Não”.' });
     await db('ativos').where({ id: aId }).del();
   });
 
@@ -580,7 +580,7 @@ describe('BaseInstalada - Edição', () => {
         monitoramento: 'NAO',
         motivo_monitoramento: null as any,
       }, makeScope(f.buId), actorId)
-    ).rejects.toMatchObject({ message: 'Motivo de monitoramento é obrigatório quando monitoramento = NAO.' });
+    ).rejects.toMatchObject({ message: 'Informe o motivo quando o monitoramento for “Não”.' });
     // reset
     void currentMonitoramento;
   });

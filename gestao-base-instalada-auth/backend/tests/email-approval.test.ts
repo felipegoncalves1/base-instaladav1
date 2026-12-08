@@ -4,6 +4,7 @@
  */
 import db from '../src/config/db';
 import { ApprovalService } from '../src/services/ApprovalService';
+import { hashOneTimeToken } from '../src/utils/oneTimeToken';
 
 jest.setTimeout(30000);
 
@@ -42,14 +43,15 @@ describe('ApprovalService.createRequest', () => {
     expect(createdToken.length).toBeGreaterThan(10);
   });
 
-  test('token é armazenado na tabela approval_tokens', async () => {
-    const row = await db('approval_tokens').where({ token: createdToken }).first();
+  test('token é armazenado na tabela approval_tokens (só o SHA-256)', async () => {
+    const row = await db('approval_tokens').where({ token: hashOneTimeToken(createdToken) }).first();
     expect(row).toBeDefined();
-    expect(row.token).toBe(createdToken);
+    expect(row.token).toBe(hashOneTimeToken(createdToken));
+    expect(await db('approval_tokens').where({ token: createdToken }).first()).toBeUndefined();
   });
 
   test('token expira em 48 horas', async () => {
-    const row = await db('approval_tokens').where({ token: createdToken }).first();
+    const row = await db('approval_tokens').where({ token: hashOneTimeToken(createdToken) }).first();
     const expiresAt = new Date(row.expires_at);
     const now = new Date();
     const diffHours = (expiresAt.getTime() - now.getTime()) / 3600000;
@@ -59,7 +61,7 @@ describe('ApprovalService.createRequest', () => {
   });
 
   test('solicitação criada com status PENDENTE', async () => {
-    const tokenRow = await db('approval_tokens').where({ token: createdToken }).first();
+    const tokenRow = await db('approval_tokens').where({ token: hashOneTimeToken(createdToken) }).first();
     const requestRow = await db('approval_requests').where({ id: tokenRow.request_id }).first();
     expect(requestRow.status).toBe('PENDENTE');
     expect(requestRow.user_id).toBe(pendingUserId);
@@ -86,14 +88,14 @@ describe('ApprovalService.validateToken', () => {
     const reqRow = await db('approval_requests').where({ user_id: pendingUserId }).first();
     await db('approval_tokens').insert({
       request_id: reqRow.id,
-      token: expiredToken,
+      token: hashOneTimeToken(expiredToken),
       expires_at: new Date(Date.now() - 1000), // expired 1 second ago
     });
 
     await expect(ApprovalService.validateToken(expiredToken))
       .rejects.toThrow('expirou');
 
-    await db('approval_tokens').where({ token: expiredToken }).del();
+    await db('approval_tokens').where({ token: hashOneTimeToken(expiredToken) }).del();
   });
 });
 

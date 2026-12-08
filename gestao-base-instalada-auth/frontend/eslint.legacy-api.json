@@ -1,0 +1,14 @@
+{
+  "_regra": "Camada de services: só src/services/** e arquivos *Service.ts chamam a API (services/api ou axios). Código novo NUNCA entra nesta lista.",
+  "_pendencias": "Arquivos antigos que ainda chamam a API direto. A lista só pode diminuir: ao mover as chamadas para um service, tire o arquivo daqui (o teste src/tests/Guardas.test.ts reprova se um arquivo da lista já não chama a API).",
+  "files": [
+    "src/components/ApprovalUserDrawer.tsx",
+    "src/components/UserAccessDrawer.tsx",
+    "src/components/baseInstalada/CicloFormDrawer.tsx",
+    "src/pages/ApproveUser.tsx",
+    "src/pages/Localidades.tsx",
+    "src/pages/Register.tsx",
+    "src/pages/ResetPassword.tsx",
+    "src/pages/Settings.tsx"
+  ]
+}

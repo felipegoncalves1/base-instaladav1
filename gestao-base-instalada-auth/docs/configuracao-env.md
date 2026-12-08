@@ -1,142 +1,60 @@
-# Configuracao de Ambiente
+# Configuração do ambiente (backend .NET)
 
-## Validacao no startup
+> Reescrito na **B15 parte 2** (ADR-043). O backend Node e o `backend/.env` foram desligados; a tabela completa das variáveis está em
+> [`backend-dotnet/README.md`, "Configuração"](../backend-dotnet/README.md). Os nomes das variáveis são os mesmos de antes.
 
-O backend valida o ambiente ao iniciar usando `backend/src/config/env.ts`. Falhas de configuracao geram `EnvValidationError` e impedem o boot incompleto da aplicacao.
+## De onde a configuração vem
 
-## Variaveis obrigatorias
+O .NET lê, em ordem (a de baixo prevalece):
 
-Obrigatorias em qualquer ambiente:
+1. `appsettings.json` da Api/Worker — **sem segredo nenhum** (só logs e `Database:ApplyMigrationsOnStartup=false`);
+2. **user-secrets** do projeto — **só em Development** (`UserSecretsId` `techub-base-instalada-api` e `techub-base-instalada-worker`); ficam no perfil
+   do usuário (`%APPDATA%\Microsoft\UserSecrets\<id>\secrets.json`), fora do repositório;
+3. **variáveis de ambiente** — prevalecem sobre os user-secrets; em homologação/produção são a fonte (ou o cofre de segredos do servidor);
+4. argumentos de linha de comando.
 
-- `DB_HOST`
-- `DB_PORT`
-- `DB_USER`
-- `DB_NAME`
-- `JWT_SECRET`
-- `JWT_EXPIRES_IN`
-- `REFRESH_TOKEN_SECRET`
-- `REFRESH_TOKEN_EXPIRES_IN`
+A connection string do SQL Server (`ConnectionStrings__BaseInstalada`) continua na **variável de ambiente do usuário** do Windows (gravada pelo
+comando de credenciais); o `npm run dev:all` a lê de lá. Os testes automatizados (`NODE_ENV=test`) **ignoram os user-secrets** de quem os roda.
 
-## Ambientes suportados
+## Desenvolvimento: primeira vez (vindo do `backend/.env`)
 
-O runtime aceita `NODE_ENV` ou o legado `APP_ENV`.
+Rode **uma vez**, na raiz, **antes de apagar `backend/`**:
 
-Valores mapeados:
-
-- `development`
-- `homologation`
-- `production`
-- `test`
-
-## Regras especificas de producao
-
-Em `production`:
-
-- `JWT_SECRET` deve ter no minimo 32 caracteres.
-- `REFRESH_TOKEN_SECRET` deve ter no minimo 32 caracteres.
-- segredos default como `default_*`, `changeme` e placeholders equivalentes sao rejeitados.
-- `CORS_ORIGINS` deve ter pelo menos uma origin valida.
-
-## Variaveis operacionais deste lote
-
-### HTTP
-
-- `CORS_ORIGINS`
-- `MAX_JSON_PAYLOAD_MB`
-- `RATE_LIMIT_ENABLED`
-- `RATE_LIMIT_MAX`
-- `RATE_LIMIT_WINDOW_MS`
-
-### Exposicao controlada
-
-- `EXPOSE_PASSWORD_RESET_TOKEN`
-- `EXPOSE_APPROVAL_TOKEN`
-- `DOMAIN_EVENTS_STRICT_MODE`
-
-### Webhook
-
-- `WEBHOOK_ENCRYPTION_KEY`
-- `WEBHOOK_WORKER_ENABLED`
-- `WEBHOOK_WORKER_INTERVAL_MS`
-- `WEBHOOK_WORKER_BATCH_SIZE`
-
-Se o worker de webhook estiver habilitado, `WEBHOOK_ENCRYPTION_KEY` passa a ser obrigatoria e precisa estar em formato hex de 64 caracteres ou base64 de 44 caracteres.
-
-### LDAP
-
-Se qualquer sinal de LDAP estiver preenchido, o backend exige:
-
-- `LDAP_URL`
-- `LDAP_BASE_DN`
-- `LDAP_AUTH_USERNAME` ou `LDAP_BIND_DN`
-- `LDAP_AUTH_PASSWORD` ou `LDAP_BIND_PASSWORD`
-
-## Valores padrao relevantes
-
-- `APP_PORT=3000`
-- `MAX_JSON_PAYLOAD_MB=5`
-- `RATE_LIMIT_ENABLED=true`
-- `RATE_LIMIT_MAX=300`
-- `RATE_LIMIT_WINDOW_MS=60000`
-- `FRONTEND_URL=http://localhost:5173`
-
-## Variaveis de Retencao (P4)
-
-Configuracao da politica de retencao de dados tecnicos e de auditoria. Todas opcionais — defaults seguros aplicados automaticamente.
-
-```env
-# Habilita exclusao de dados via retention:apply (padrao: false)
-RETENTION_ENABLED=false
-
-# Periodo de retencao por tabela (em dias)
-RETENTION_AUDIT_LOGS_DAYS=365
-RETENTION_DOMAIN_EVENTS_DAYS=365
-RETENTION_INTEGRATION_LOGS_DAYS=180
-RETENTION_WEBHOOK_DELIVERIES_DAYS=30
-RETENTION_WEBHOOK_ATTEMPTS_DAYS=30
-
-# Tamanho dos lotes de exclusao (padrao: 1000)
-RETENTION_BATCH_SIZE=1000
+```bash
+npm run config:migrar                 # copia o backend/.env para os user-secrets da Api e do Worker (só as chaves que cada um usa)
+npm run config:migrar -- --dry-run    # só mostra o que seria gravado
+npm run config:migrar -- --env <arquivo>   # a partir de uma cópia de segurança do .env
+npm run config:conferir               # confere o que está definido (só nomes, nunca valores)
 ```
 
-- `RETENTION_ENABLED=false` (padrao): bloqueia completamente o `retention:apply`, mesmo com confirmacao
-- Para habilitar: defina `RETENTION_ENABLED=true` — mas somente em ambientes onde a retencao foi aprovada
-- Os scripts de dry-run (`retention:dry-run`) funcionam independente de `RETENTION_ENABLED`
+O script nunca mostra valores (só os nomes gravados, ignorados e ausentes), é idempotente e converte o `UPLOAD_DIR` relativo (que o Node resolvia a
+partir de `backend/`) para `backend-dotnet/uploads`. As chaves do MySQL do Node (`DB_*`) e as `RETENTION_*`/`SMOKE_*` são ignoradas.
 
-Variaveis de `RETENTION_*_DAYS` aceitam qualquer inteiro positivo. Se ausentes ou invalidas, o default e aplicado.
+## Trocar ou incluir uma chave
 
-Consulte [retencao-dados.md](retencao-dados.md) para documentacao completa da politica de retencao.
-
-## Variaveis de Smoke Test (P4)
-
-Utilizadas pelo script `smoke:homolog` para validar a API em ambientes de homologacao e producao.
-
-```env
-# URL base da API (padrao: http://localhost:3000)
-SMOKE_BASE_URL=http://localhost:3000
-
-# Credenciais para autenticacao (opcional — apenas checks publicos se ausentes)
-SMOKE_ADMIN_LOGIN=admin@empresa.com
-SMOKE_ADMIN_PASSWORD=senha-do-admin
-
-# Token pre-gerado para bypassar o login (opcional)
-SMOKE_AUTH_TOKEN=
-
-# Business Unit ID para selecionar apos o login (padrao: 1)
-SMOKE_BU_ID=1
-
-# Timeout em ms para cada requisicao (padrao: 10000)
-SMOKE_TIMEOUT_MS=10000
+```bash
+dotnet user-secrets set JWT_EXPIRES_IN 15m --project backend-dotnet/src/Techub.BaseInstalada.Api
+dotnet user-secrets set WEBHOOK_WORKER_ENABLED true --project backend-dotnet/src/Techub.BaseInstalada.Worker   # e também na Api (vai para o /webhooks/health)
+dotnet user-secrets remove SMTP_HOST --project backend-dotnet/src/Techub.BaseInstalada.Api
 ```
 
-- Se `SMOKE_AUTH_TOKEN` estiver preenchido, o login e bypasado e o token e usado diretamente
-- Se nem credenciais nem token estiverem configurados, apenas checks publicos (health, CORS, etc.) sao executados
-- `SMOKE_*` nao sao necessarias no `.env` de producao — usar apenas em pipelines CI/CD e homologacao
+`dotnet user-secrets list` mostra os **valores** — cuidado ao compartilhar a tela. As chaves de webhook (`WEBHOOK_*`) e `DOMAIN_EVENTS_STRICT_MODE`
+valem para os dois projetos: grave nos dois.
 
-## Recomendacao de operacao
+## O que é conferido na subida
 
-- Ajuste `CORS_ORIGINS` explicitamente por ambiente.
-- Gere segredos aleatorios para JWT e refresh token.
-- Nao reutilize segredos de homologacao em producao.
-- Trate erro de startup como incidente de configuracao, nao como degradacao toleravel.
-- `RETENTION_ENABLED` deve permanecer `false` por padrao — habilitar apenas com aprovacao formal.
+- `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_SECRET`, `REFRESH_TOKEN_EXPIRES_IN` obrigatórias; os dois segredos com **pelo menos 32 bytes** (HS256).
+  Sem elas, o `npm run dev:all` para com a mensagem "Configuração ausente ... npm run config:migrar".
+- `RATE_LIMIT_*` e `AUTH_RATE_LIMIT_*`: inteiros positivos (inválido = a Api não sobe).
+- `WEBHOOK_ALLOWED_TARGET_NETWORKS` com item inválido = a Api/Worker não sobe.
+- Worker com `WEBHOOK_WORKER_ENABLED=true` e sem `WEBHOOK_ENCRYPTION_KEY`: o `dev:all` não sobe o Worker (as entregas iriam para DEAD_LETTER).
+
+## Anexos
+
+`UPLOAD_DIR` padrão em desenvolvimento: `backend-dotnet/uploads` (criada no primeiro anexo; ignorada no versionamento). Caminho relativo é resolvido a
+partir de `backend-dotnet/`. Em homologação/produção, use um caminho absoluto com backup.
+
+## Ambientes
+
+`NODE_ENV` ou `APP_ENV`: `development`, `homologation` (ou `staging`), `production`, `test`. Em produção, configure `CORS_ORIGINS` explicitamente, gere
+segredos aleatórios (nunca os de homologação) e trate erro de subida como incidente de configuração.

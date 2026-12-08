@@ -1,16 +1,17 @@
 /**
  * UserAccessDrawer.test.tsx
- * Testa o drawer de gerenciamento de acesso do usuário:
- * - renderização de BUs vinculadas, papéis e escopo
+ * Testa o drawer "Gerenciar conta":
+ * - renderização de BUs vinculadas, perfis e escopo
  * - seletor de projetos para PROJECT_RESTRICTED
- * - resumo CRUD colapsável
- * - add/remove BU
- * - save chama PUT endpoint
- * - aviso para usuário AD
- * - portal (AppDrawer)
+ * - resumo de permissões recolhível
+ * - adicionar/remover BU
+ * - salvamento único que envia só as seções alteradas (UX-016 / D-11)
+ * - confirmação ao fechar com alterações pendentes
+ * - bloqueio de autoexclusão/autobloqueio (D-12)
+ * - aviso para usuário de rede (AD)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { UserAccessDrawer } from '../components/UserAccessDrawer';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
@@ -65,26 +66,35 @@ const MOCK_USER_DETAIL = {
   position: 'Desenvolvedor',
 };
 
-function makeShowToast() {
-  return vi.fn();
-}
-
 function renderDrawer(props: {
   userId?: number | null;
+  currentUserId?: number | null;
   onClose?: () => void;
   onSaved?: () => void;
-  showToast?: (type: 'success' | 'error' | 'info', message: string) => void;
 } = {}) {
-  const showToast = props.showToast ?? makeShowToast();
   const userId = Object.prototype.hasOwnProperty.call(props, 'userId') ? (props.userId ?? null) : 1;
   return render(
     <UserAccessDrawer
       userId={userId}
+      currentUserId={props.currentUserId ?? 99}
       onClose={props.onClose ?? vi.fn()}
       onSaved={props.onSaved ?? vi.fn()}
-      showToast={showToast}
     />
   );
+}
+
+const saveButton = () => screen.getByRole('button', { name: 'Salvar alterações' });
+// O "X" do cabeçalho também se chama "Fechar"; o do rodapé tem o texto visível.
+const footerCloseButton = () => screen.getByText('Fechar', { selector: 'button' });
+
+async function waitLoaded() {
+  await waitFor(() => screen.getByText('Dados do usuário'));
+}
+
+function statusSelect() {
+  return screen.getAllByRole('combobox').find(s =>
+    Array.from((s as HTMLSelectElement).options).some(o => o.value === 'BLOQUEADO')
+  ) as HTMLSelectElement;
 }
 
 // ─── Setup ────────────────────────────────────────────────────────────────────
@@ -106,27 +116,35 @@ beforeEach(() => {
 describe('UserAccessDrawer — renderização básica', () => {
   it('não renderiza nada quando userId é null', () => {
     renderDrawer({ userId: null });
-    expect(screen.queryByText('Gerenciar Conta')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Gerenciar conta/)).not.toBeInTheDocument();
   });
 
   it('mostra SkeletonUserAccessCard enquanto carrega', () => {
     vi.mocked(api.get).mockImplementation(() => new Promise(() => {}));
     renderDrawer();
-    // SkeletonUserAccessCard renders skeleton primitives (aria-hidden)
     expect(document.querySelector('[data-skeleton]')).toBeInTheDocument();
   });
 
   it('mostra nome do usuário no título após carregar', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText(/Felipe Teste/)).toBeInTheDocument();
+      expect(screen.getByText('Gerenciar conta: Felipe Teste')).toBeInTheDocument();
     });
   });
 
-  it('mostra login no subtítulo', async () => {
+  it('mostra tipo de login (glossário "Local") e login no subtítulo', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText(/fteste/)).toBeInTheDocument();
+      expect(screen.getByText('Local · fteste')).toBeInTheDocument();
+    });
+  });
+
+  it('mostra erro com "Tentar novamente" quando o carregamento falha', async () => {
+    vi.mocked(api.get).mockRejectedValue({ response: { data: { error: 'Falhou' } } });
+    renderDrawer();
+    await waitFor(() => {
+      expect(screen.getByText('Não foi possível carregar os dados do usuário.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Tentar novamente/ })).toBeInTheDocument();
     });
   });
 });
@@ -134,32 +152,25 @@ describe('UserAccessDrawer — renderização básica', () => {
 // ─── Dados do usuário ──────────────────────────────────────────────────────────
 
 describe('UserAccessDrawer — dados do usuário local', () => {
-  it('mostra seção "Dados do Usuário" para local', async () => {
+  it('mostra seção "Dados do usuário" para local', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText('Dados do Usuário')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Dados do usuário' })).toBeInTheDocument();
     });
   });
 
-  it('campo Nome preenchido com nome do usuário', async () => {
+  it('campos têm rótulo ligado e vêm preenchidos', async () => {
     renderDrawer();
-    await waitFor(() => {
-      const input = screen.getByDisplayValue('Felipe Teste');
-      expect(input).toBeInTheDocument();
-    });
-  });
-
-  it('campo Email preenchido', async () => {
-    renderDrawer();
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('felipe@test.com')).toBeInTheDocument();
-    });
+    await waitLoaded();
+    expect(screen.getByLabelText('Nome')).toHaveValue('Felipe Teste');
+    expect(screen.getByLabelText('E-mail')).toHaveValue('felipe@test.com');
+    expect(screen.getByLabelText('Cargo / Função')).toHaveValue('Desenvolvedor');
   });
 });
 
 // ─── Usuário AD ───────────────────────────────────────────────────────────────
 
-describe('UserAccessDrawer — usuário AD', () => {
+describe('UserAccessDrawer — usuário de rede (AD)', () => {
   beforeEach(() => {
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (url.includes('/access')) return { data: { data: MOCK_ACCESS_AD } };
@@ -168,33 +179,39 @@ describe('UserAccessDrawer — usuário AD', () => {
     });
   });
 
-  it('mostra aviso informativo para usuário AD', async () => {
+  it('mostra aviso informativo para usuário de rede (AD)', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText(/Usuário autenticado via AD/)).toBeInTheDocument();
+      expect(screen.getByText(/Usuário de rede \(AD\)\. Nome, e-mail e login são gerenciados pelo Active Directory/)).toBeInTheDocument();
     });
   });
 
-  it('mostra seção "Dados do Usuário" para AD (departamento e cargo editáveis)', async () => {
+  it('subtítulo usa o termo "Rede (AD)"', async () => {
     renderDrawer();
-    await waitFor(() => {
-      expect(screen.getByText('Dados do Usuário')).toBeInTheDocument();
-    });
+    await waitFor(() => expect(screen.getByText('Rede (AD) · fteste')).toBeInTheDocument());
   });
 
   it('nome e e-mail ficam bloqueados para AD', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByText('Dados do Usuário'));
-    const nomeInput = screen.getByDisplayValue('Felipe Teste');
-    expect(nomeInput).toBeDisabled();
-    const emailInput = screen.getByDisplayValue('felipe@test.com');
-    expect(emailInput).toBeDisabled();
+    await waitLoaded();
+    expect(screen.getByDisplayValue('Felipe Teste')).toBeDisabled();
+    expect(screen.getByDisplayValue('felipe@test.com')).toBeDisabled();
+  });
+
+  it('salva só departamento e cargo para AD', async () => {
+    renderDrawer();
+    await waitLoaded();
+    fireEvent.change(screen.getByLabelText('Departamento'), { target: { value: 'Compras' } });
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(api.patch).toHaveBeenCalledWith('/users/1', { department: 'Compras', position: 'Desenvolvedor' });
+    });
   });
 });
 
 // ─── Business Units ────────────────────────────────────────────────────────────
 
-describe('UserAccessDrawer — Business Units', () => {
+describe('UserAccessDrawer — BUs', () => {
   it('mostra nome da BU vinculada', async () => {
     renderDrawer();
     await waitFor(() => {
@@ -202,19 +219,17 @@ describe('UserAccessDrawer — Business Units', () => {
     });
   });
 
-  it('mostra papel da BU como badge no card', async () => {
+  it('mostra perfil da BU como selo no cartão', async () => {
     renderDrawer();
     await waitFor(() => {
-      // Badge in the BU card header (span element, not an option)
-      const admElements = screen.getAllByText('Administrador');
-      expect(admElements.length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Administrador').length).toBeGreaterThan(0);
     });
   });
 
-  it('mostra escopo GLOBAL_BU com indicador visual', async () => {
+  it('mostra escopo GLOBAL_BU selecionado', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText(/Todos os projetos/)).toBeInTheDocument();
+      expect(screen.getByLabelText('Todos os Projetos da empresa')).toBeChecked();
     });
   });
 
@@ -226,30 +241,57 @@ describe('UserAccessDrawer — Business Units', () => {
     });
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText(/não possui nenhuma Business Unit/i)).toBeInTheDocument();
+      expect(screen.getByText(/não tem nenhuma empresa vinculada/i)).toBeInTheDocument();
     });
   });
 
   it('botão "Adicionar BU" aparece quando há BUs disponíveis', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText('Adicionar BU')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Adicionar empresa' })).toBeInTheDocument();
     });
   });
 
   it('formulário de adição de BU aparece ao clicar em "Adicionar BU"', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByText('Adicionar BU'));
-    fireEvent.click(screen.getByText('Adicionar BU'));
-    expect(screen.getByText('Nova vinculação de Business Unit')).toBeInTheDocument();
+    await waitFor(() => screen.getByRole('button', { name: 'Adicionar empresa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar empresa' }));
+    expect(screen.getByText('Vincular nova empresa')).toBeInTheDocument();
   });
 
-  it('pode remover BU vinculada', async () => {
+  it('Empresa e Perfil de "Vincular nova empresa": lista fora da gaveta (portal) e sem a linha "Nenhuma…" junto com os resultados', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByTitle('Remover BU'));
-    fireEvent.click(screen.getByTitle('Remover BU'));
+    await waitFor(() => screen.getByRole('button', { name: 'Adicionar empresa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar empresa' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Empresa Selecione a empresa/ }));
+    const lista = await screen.findByRole('listbox');
+    expect(within(lista).getAllByRole('option').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Nenhuma empresa disponível')).not.toBeInTheDocument();
+    // Portal: o painel não fica dentro da gaveta (a rolagem dela não corta a lista).
+    expect(screen.getByRole('dialog', { hidden: true }).contains(lista)).toBe(false);
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /^Pesquisar/ }), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: /^Perfil Selecione o perfil/ }));
+    expect(within(await screen.findByRole('listbox')).getAllByRole('option').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Nenhum perfil encontrado')).not.toBeInTheDocument();
+  });
+
+  it('valida BU e perfil junto aos campos ao vincular sem selecionar', async () => {
+    renderDrawer();
+    await waitFor(() => screen.getByRole('button', { name: 'Adicionar empresa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar empresa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Vincular empresa' }));
+    expect(await screen.findByText('Selecione a empresa.')).toBeInTheDocument();
+    expect(screen.getByText('Selecione o perfil.')).toBeInTheDocument();
+    // AJ-USR-02: a abrangência não vem marcada — é escolha explícita.
+    expect(screen.getByText('Escolha a abrangência: Todos os Projetos da empresa ou Projetos selecionados.')).toBeInTheDocument();
+  });
+
+  it('pode remover BU vinculada (botão com nome acessível)', async () => {
+    renderDrawer();
+    const remove = await screen.findByRole('button', { name: 'Remover acesso à empresa BU Principal' });
+    fireEvent.click(remove);
     await waitFor(() => {
-      expect(screen.getByText(/não possui nenhuma Business Unit/i)).toBeInTheDocument();
+      expect(screen.getByText(/não tem nenhuma empresa vinculada/i)).toBeInTheDocument();
     });
   });
 });
@@ -280,11 +322,11 @@ describe('UserAccessDrawer — PROJECT_RESTRICTED', () => {
   it('mostra seletor de projetos quando accessMode é PROJECT_RESTRICTED', async () => {
     renderDrawer();
     await waitFor(() => {
-      expect(screen.getByText(/Projetos autorizados/)).toBeInTheDocument();
+      expect(screen.getByText(/Projetos selecionados — /)).toBeInTheDocument();
     });
   });
 
-  it('mostra radio "Projetos específicos" selecionado', async () => {
+  it('mostra radio "Projetos selecionados" selecionado', async () => {
     renderDrawer();
     await waitFor(() => {
       const radio = screen.getAllByRole('radio').find(r => (r as HTMLInputElement).value === 'PROJECT_RESTRICTED');
@@ -302,15 +344,11 @@ describe('UserAccessDrawer — PROJECT_RESTRICTED', () => {
 
   it('pode remover projeto selecionado', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByText('Projeto Alpha'));
-    const projectSection = screen.getByText('Projeto Alpha').closest('div');
-    const removeBtn = projectSection?.querySelector('button[type="button"]') as HTMLButtonElement | null;
-    if (removeBtn) {
-      fireEvent.click(removeBtn);
-      await waitFor(() => {
-        expect(screen.queryByText('Projeto Alpha')).not.toBeInTheDocument();
-      });
-    }
+    const remove = await screen.findByRole('button', { name: 'Remover projeto Projeto Alpha' });
+    fireEvent.click(remove);
+    await waitFor(() => {
+      expect(screen.queryByText('Projeto Alpha')).not.toBeInTheDocument();
+    });
   });
 
   it('aviso aparece quando PROJECT_RESTRICTED sem projetos', async () => {
@@ -335,19 +373,46 @@ describe('UserAccessDrawer — PROJECT_RESTRICTED', () => {
   it('ao trocar para GLOBAL_BU, limpa projetos selecionados', async () => {
     renderDrawer();
     await waitFor(() => screen.getByText('Projeto Alpha'));
-    // Click "Todos os projetos" radio
-    const globalRadio = screen.getAllByRole('radio').find(r => (r as HTMLInputElement).value === 'GLOBAL_BU');
-    if (globalRadio) {
-      fireEvent.click(globalRadio);
-      await waitFor(() => {
-        expect(screen.queryByText('Projeto Alpha')).not.toBeInTheDocument();
-        expect(screen.queryByText(/Projetos autorizados/)).not.toBeInTheDocument();
-      });
-    }
+    const globalRadio = screen.getAllByRole('radio').find(r => (r as HTMLInputElement).value === 'GLOBAL_BU')!;
+    fireEvent.click(globalRadio);
+    await waitFor(() => {
+      expect(screen.queryByText('Projeto Alpha')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Projetos autorizados/)).not.toBeInTheDocument();
+    });
   });
 });
 
 // ─── Pesquisa de projetos ───────────────────────────────────────────────────────
+
+describe('UserAccessDrawer — vínculo sem abrangência (AJ-USR-02)', () => {
+  const MOCK_SEM_ABRANGENCIA = {
+    ...MOCK_ACCESS_LOCAL,
+    businessUnits: [{ ...MOCK_ACCESS_LOCAL.businessUnits[0], accessMode: null }],
+  };
+
+  beforeEach(() => {
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url.includes('/access')) return { data: { data: MOCK_SEM_ABRANGENCIA } };
+      if (url.includes('/users/')) return { data: { data: MOCK_USER_DETAIL } };
+      return { data: { data: [] } };
+    });
+  });
+
+  it('nenhuma abrangência vem marcada, o aviso explica e salvar exige a escolha', async () => {
+    renderDrawer();
+    await waitLoaded();
+    expect(await screen.findByText('Abrangência não definida: o usuário não vê nenhum Projeto desta empresa até você escolher.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Todos os Projetos da empresa')).not.toBeChecked();
+    expect(screen.getByLabelText('Projetos selecionados')).not.toBeChecked();
+
+    fireEvent.click(screen.getByLabelText('Projetos selecionados'));
+    fireEvent.click(screen.getByLabelText('Todos os Projetos da empresa'));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/v1/admin/users/1/access', expect.objectContaining({
+      businessUnits: [expect.objectContaining({ businessUnitId: 10, accessMode: 'GLOBAL_BU' })],
+    })));
+  });
+});
 
 describe('UserAccessDrawer — busca de projetos', () => {
   beforeEach(() => {
@@ -377,21 +442,21 @@ describe('UserAccessDrawer — busca de projetos', () => {
     });
   });
 
-  it('mostra campo de busca para PROJECT_RESTRICTED', async () => {
+  it('mostra campo de busca rotulado para PROJECT_RESTRICTED', async () => {
     renderDrawer();
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/Buscar projetos/i)).toBeInTheDocument();
+      expect(screen.getByLabelText('Buscar projetos da empresa BU Principal')).toBeInTheDocument();
     });
   });
 
-  it('busca projetos ao clicar no botão de pesquisa', async () => {
+  it('busca projetos ao pressionar Enter', async () => {
     renderDrawer();
     await waitFor(() => screen.getByPlaceholderText(/Buscar projetos/i));
     fireEvent.change(screen.getByPlaceholderText(/Buscar projetos/i), { target: { value: 'Beta' } });
-    // Trigger search via Enter key
     fireEvent.keyDown(screen.getByPlaceholderText(/Buscar projetos/i), { key: 'Enter' });
     await waitFor(() => {
-      expect(vi.mocked(api.get)).toHaveBeenCalled();
+      expect(vi.mocked(api.get)).toHaveBeenCalledWith('/v1/admin/projects-by-bu/10', { params: { search: 'Beta' } });
     });
   });
 
@@ -413,41 +478,32 @@ describe('UserAccessDrawer — busca de projetos', () => {
     await waitFor(() => screen.getByText('Projeto Beta'));
     fireEvent.click(screen.getByText('Projeto Beta'));
     await waitFor(() => {
-      // Project should appear in the selected list (PJ-007 code)
       expect(screen.getByText('PJ-007')).toBeInTheDocument();
     });
   });
 });
 
-// ─── Resumo CRUD ───────────────────────────────────────────────────────────────
+// ─── Resumo de permissões ──────────────────────────────────────────────────────
 
-describe('UserAccessDrawer — resumo CRUD', () => {
-  it('seção de permissões colapsada por padrão', async () => {
+describe('UserAccessDrawer — permissões herdadas', () => {
+  it('seção de permissões recolhida por padrão', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByText(/Permissões herdadas/));
+    const toggle = await screen.findByRole('button', { name: /Permissões herdadas/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Módulo')).not.toBeInTheDocument();
   });
 
-  it('expande seção CRUD ao clicar', async () => {
+  it('expande ao clicar e mostra módulos', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByText(/Permissões herdadas/));
-    fireEvent.click(screen.getByText(/Permissões herdadas/));
+    fireEvent.click(await screen.findByRole('button', { name: /Permissões herdadas/ }));
     await waitFor(() => {
       expect(screen.getByText('Módulo')).toBeInTheDocument();
-    });
-  });
-
-  it('tabela CRUD mostra módulos e flags', async () => {
-    renderDrawer();
-    await waitFor(() => screen.getByText(/Permissões herdadas/));
-    fireEvent.click(screen.getByText(/Permissões herdadas/));
-    await waitFor(() => {
       expect(screen.getByText('Ativos')).toBeInTheDocument();
       expect(screen.getByText('Dashboard')).toBeInTheDocument();
     });
   });
 
-  it('atualiza permissões ao trocar papel', async () => {
+  it('atualiza permissões ao trocar o perfil', async () => {
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (url.includes('/access')) return { data: { data: MOCK_ACCESS_LOCAL } };
       if (url.includes('/users/')) return { data: { data: MOCK_USER_DETAIL } };
@@ -462,23 +518,12 @@ describe('UserAccessDrawer — resumo CRUD', () => {
     });
 
     renderDrawer();
-    await waitFor(() => screen.getAllByRole('combobox'));
-
-    // Find role select (the one with options for roles)
-    const roleSelect = screen.getAllByRole('combobox').find(s => {
-      const opts = Array.from((s as HTMLSelectElement).options);
-      return opts.some(o => o.value === '2' && o.text === 'Operador');
-    }) as HTMLSelectElement | undefined;
-
-    if (roleSelect) {
-      fireEvent.change(roleSelect, { target: { value: '2' } });
-      await waitFor(() => {
-        expect(vi.mocked(api.get)).toHaveBeenCalledWith('/permissions', expect.objectContaining({ params: { role_id: 2 } }));
-      });
-    } else {
-      // Role select not found — skip gracefully
-      expect(screen.getAllByRole('combobox').length).toBeGreaterThan(0);
-    }
+    await waitLoaded();
+    fireEvent.click(screen.getByRole('button', { name: /^Perfil/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Operador' }));
+    await waitFor(() => {
+      expect(vi.mocked(api.get)).toHaveBeenCalledWith('/permissions', expect.objectContaining({ params: { role_id: 2 } }));
+    });
   });
 });
 
@@ -487,102 +532,171 @@ describe('UserAccessDrawer — resumo CRUD', () => {
 describe('UserAccessDrawer — status', () => {
   it('mostra select de status com valor atual', async () => {
     renderDrawer();
-    await waitFor(() => {
-      const statusSelect = screen.getAllByRole('combobox').find(s =>
-        Array.from((s as HTMLSelectElement).options).some(o => o.value === 'ATIVO')
-      ) as HTMLSelectElement | undefined;
-      expect(statusSelect).toBeDefined();
-      expect(statusSelect?.value).toBe('ATIVO');
-    });
-  });
-
-  it('"Salvar Status" chama PATCH /users/:id/status', async () => {
-    renderDrawer();
-    await waitFor(() => screen.getByText('Salvar Status'));
-    fireEvent.click(screen.getByText('Salvar Status'));
-    await waitFor(() => {
-      expect(vi.mocked(api.patch)).toHaveBeenCalledWith('/users/1/status', expect.objectContaining({ status: 'ATIVO' }));
-    });
+    await waitLoaded();
+    expect(statusSelect().value).toBe('ATIVO');
   });
 });
 
-// ─── Save access ───────────────────────────────────────────────────────────────
+// ─── Salvamento único (UX-016 / D-11) ──────────────────────────────────────────
 
-describe('UserAccessDrawer — salvar acessos', () => {
-  it('"Salvar Acessos" chama PUT /v1/admin/users/:id/access', async () => {
+describe('UserAccessDrawer — "Salvar alterações" único', () => {
+  it('cenário 1: começa desabilitado e sem marcadores', async () => {
     renderDrawer();
-    await waitFor(() => screen.getByText('Salvar Acessos'));
-    fireEvent.click(screen.getByText('Salvar Acessos'));
-    await waitFor(() => {
-      expect(vi.mocked(api.put)).toHaveBeenCalledWith(
-        '/v1/admin/users/1/access',
-        expect.objectContaining({ businessUnits: expect.any(Array) })
-      );
-    });
+    await waitLoaded();
+    expect(saveButton()).toBeDisabled();
+    expect(screen.queryByText('Alterações não salvas')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Salvar Dados' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Salvar Status' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Salvar Acessos' })).not.toBeInTheDocument();
   });
 
-  it('bloqueia salvar PROJECT_RESTRICTED sem projetos', async () => {
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      if (url.includes('/access')) return {
-        data: {
-          data: {
-            ...MOCK_ACCESS_LOCAL,
-            businessUnits: [{
-              ...MOCK_ACCESS_LOCAL.businessUnits[0],
-              accessMode: 'PROJECT_RESTRICTED' as const,
-              projectIds: [],
-              projects: [],
-            }],
-          },
-        },
-      };
-      if (url.includes('/users/')) return { data: { data: MOCK_USER_DETAIL } };
-      return { data: { data: [] } };
-    });
-
-    const showToast = vi.fn();
-    render(
-      <UserAccessDrawer userId={1} onClose={vi.fn()} onSaved={vi.fn()} showToast={showToast} />
-    );
-    await waitFor(() => screen.getByText('Salvar Acessos'));
-    fireEvent.click(screen.getByText('Salvar Acessos'));
-    await waitFor(() => {
-      expect(showToast).toHaveBeenCalledWith('error', expect.stringContaining('projeto'));
-      expect(vi.mocked(api.put)).not.toHaveBeenCalled();
-    });
-  });
-
-  it('chama onSaved após salvar com sucesso', async () => {
+  it('cenários 2 e 3: marca as seções alteradas e envia só dados e acessos', async () => {
     const onSaved = vi.fn();
-    render(
-      <UserAccessDrawer userId={1} onClose={vi.fn()} onSaved={onSaved} showToast={vi.fn()} />
-    );
-    await waitFor(() => screen.getByText('Salvar Acessos'));
-    fireEvent.click(screen.getByText('Salvar Acessos'));
+    renderDrawer({ onSaved });
+    await waitLoaded();
+
+    fireEvent.change(screen.getByLabelText('Cargo / Função'), { target: { value: 'Coordenador' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remover acesso à empresa BU Principal' }));
+
+    await waitFor(() => expect(screen.getAllByText('Alterações não salvas')).toHaveLength(2));
+    const dadosSection = screen.getByRole('region', { name: 'Dados do usuário' });
+    const acessosSection = screen.getByRole('region', { name: 'Acesso por empresa' });
+    const statusSection = screen.getByRole('region', { name: 'Status de acesso' });
+    expect(within(dadosSection).getByText('Alterações não salvas')).toBeInTheDocument();
+    expect(within(acessosSection).getByText('Alterações não salvas')).toBeInTheDocument();
+    expect(within(statusSection).queryByText('Alterações não salvas')).not.toBeInTheDocument();
+    expect(saveButton()).toBeEnabled();
+
+    fireEvent.click(saveButton());
+
     await waitFor(() => {
-      expect(onSaved).toHaveBeenCalled();
+      expect(api.patch).toHaveBeenCalledWith('/users/1', expect.objectContaining({ position: 'Coordenador', name: 'Felipe Teste' }));
+      expect(api.put).toHaveBeenCalledWith('/v1/admin/users/1/access', { businessUnits: [] });
     });
+    expect(api.patch).not.toHaveBeenCalledWith('/users/1/status', expect.anything());
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });
 
-  it('chama onClose ao clicar Fechar', async () => {
+  it('cenário 4: "Fechar" com pendência pede confirmação e descarta sem requisição', async () => {
     const onClose = vi.fn();
-    render(
-      <UserAccessDrawer userId={1} onClose={onClose} onSaved={vi.fn()} showToast={vi.fn()} />
-    );
-    await waitFor(() => screen.getByText('Fechar'));
-    fireEvent.click(screen.getByText('Fechar'));
+    renderDrawer({ onClose });
+    await waitLoaded();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remover acesso à empresa BU Principal' }));
+    fireEvent.click(footerCloseButton());
+
+    expect(await screen.findByText('Descartar alterações?')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('"Fechar" sem alterações fecha direto', async () => {
+    const onClose = vi.fn();
+    renderDrawer({ onClose });
+    await waitLoaded();
+    fireEvent.click(footerCloseButton());
     expect(onClose).toHaveBeenCalled();
+    expect(screen.queryByText('Descartar alterações?')).not.toBeInTheDocument();
+  });
+
+  it('cenário 5: nome apagado mostra erro junto ao campo e não envia nada', async () => {
+    renderDrawer();
+    await waitLoaded();
+    fireEvent.change(screen.getByLabelText('Nome'), { target: { value: '' } });
+    fireEvent.click(saveButton());
+
+    const nome = screen.getByLabelText('Nome');
+    await waitFor(() => expect(nome).toHaveAttribute('aria-invalid', 'true'));
+    expect(screen.getAllByText('Nome é obrigatório.').length).toBeGreaterThan(0);
+    expect(screen.getByText('1 campo precisa de atenção')).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia salvar acesso por projetos sem projeto, com erro no cartão da BU', async () => {
+    renderDrawer();
+    await waitLoaded();
+    fireEvent.click(screen.getByLabelText('Projetos selecionados'));
+    fireEvent.click(saveButton());
+    await waitFor(() => {
+      expect(screen.getAllByText('Selecione ao menos um Projeto ou escolha Todos os Projetos da empresa. (BU Principal)', { exact: false }).length).toBeGreaterThan(0);
+    });
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('cenário 6: falha parcial identifica a seção e mantém o marcador nela', async () => {
+    vi.mocked(api.patch).mockImplementation(async (url: string) => {
+      if (url.endsWith('/status')) throw { response: { data: { error: 'Status inválido.' } } };
+      return { data: { success: true } };
+    });
+    const onSaved = vi.fn();
+    renderDrawer({ onSaved });
+    await waitLoaded();
+
+    fireEvent.change(statusSelect(), { target: { value: 'INATIVO' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remover acesso à empresa BU Principal' }));
+    fireEvent.click(saveButton());
+
+    await waitFor(() => {
+      expect(screen.getByText(/Não foi possível salvar "Status de acesso": Status inválido\./)).toBeInTheDocument();
+    });
+    expect(api.patch).toHaveBeenCalledWith('/users/1/status', { status: 'INATIVO' });
+    expect(api.put).toHaveBeenCalledWith('/v1/admin/users/1/access', { businessUnits: [] });
+
+    const statusSection = screen.getByRole('region', { name: 'Status de acesso' });
+    const acessosSection = screen.getByRole('region', { name: 'Acesso por empresa' });
+    expect(within(statusSection).getByText('Alterações não salvas')).toBeInTheDocument();
+    expect(within(acessosSection).queryByText('Alterações não salvas')).not.toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalled();
   });
 });
 
-// ─── AppDrawer portal ─────────────────────────────────────────────────────────
+// ─── Excluir usuário e própria conta (UX-018 / D-12) ──────────────────────────
 
-describe('UserAccessDrawer — portal via AppDrawer', () => {
-  it('é renderizado no document.body (portal)', async () => {
-    renderDrawer();
-    await waitFor(() => screen.getByText(/Felipe Teste/));
-    // The drawer content should be appended to document.body via createPortal
-    expect(document.body.querySelector('[data-testid="app-drawer"]') ||
-           document.body.textContent?.includes('Felipe Teste')).toBeTruthy();
+describe('UserAccessDrawer — excluir usuário', () => {
+  it('usa ConfirmDialog destrutivo com consequência (sem window.confirm)', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    const onClose = vi.fn();
+    const onSaved = vi.fn();
+    renderDrawer({ onClose, onSaved });
+    await waitLoaded();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir usuário' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('A conta de Felipe Teste será excluída.')).toBeInTheDocument();
+    expect(within(dialog).getByText(/só o suporte conseguirá recuperá-lo/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Voltar' })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Excluir usuário' }));
+    await waitFor(() => {
+      expect(api.delete).toHaveBeenCalledWith('/users/1');
+      expect(onSaved).toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalled();
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it('D-12: impede excluir ou bloquear a própria conta, com explicação', async () => {
+    renderDrawer({ userId: 1, currentUserId: 1 });
+    await waitLoaded();
+
+    const excluir = screen.getByRole('button', { name: 'Excluir usuário' });
+    expect(excluir).toBeDisabled();
+    expect(excluir).toHaveAccessibleDescription(/Você não pode excluir ou bloquear a própria conta\./);
+    expect(statusSelect()).toBeDisabled();
+    expect(screen.getAllByText(/Você não pode excluir ou bloquear a própria conta\./).length).toBeGreaterThan(0);
+  });
+
+  it('conta de outro usuário pode ser excluída e bloqueada', async () => {
+    renderDrawer({ userId: 1, currentUserId: 2 });
+    await waitLoaded();
+    expect(screen.getByRole('button', { name: 'Excluir usuário' })).toBeEnabled();
+    expect(statusSelect()).toBeEnabled();
+    expect(screen.queryByText(/Você não pode excluir ou bloquear a própria conta\./)).not.toBeInTheDocument();
   });
 });

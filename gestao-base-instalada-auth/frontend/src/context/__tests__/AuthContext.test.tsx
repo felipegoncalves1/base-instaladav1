@@ -3,18 +3,25 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from '../AuthContext';
 
-const { mockApiPost, mockApiGet, mockClearLocalSession } = vi.hoisted(() => ({
+const { mockApiPost, mockApiGet, mockApiPut, mockClearLocalSession, mockNotifyWarning } = vi.hoisted(() => ({
   mockApiPost: vi.fn(),
   mockApiGet: vi.fn(),
+  mockApiPut: vi.fn(),
+  mockNotifyWarning: vi.fn(),
   mockClearLocalSession: vi.fn(() => {
     localStorage.clear();
   })
 }));
 
+vi.mock('../../components/ui/Toast', () => ({
+  notify: { warning: mockNotifyWarning, success: vi.fn(), error: vi.fn(), info: vi.fn(), dismiss: vi.fn() },
+}));
+
 vi.mock('../../services/api', () => ({
   default: {
     post: mockApiPost,
-    get: mockApiGet
+    get: mockApiGet,
+    put: mockApiPut
   },
   clearLocalSession: mockClearLocalSession
 }));
@@ -282,5 +289,65 @@ describe('AuthContext session flow', () => {
     expect(localStorage.getItem('token')).toBeNull();
     expect(localStorage.getItem('refresh_token')).toBeNull();
     expect(localStorage.getItem('active_bu_id')).toBeNull();
+  });
+
+  it('troca a empresa e o Projeto pelo servidor (CTX-04), descarta os filtros guardados e não faz nada no mesmo contexto', async () => {
+    localStorage.setItem('token', 'access-token');
+    localStorage.setItem('refresh_token', 'refresh-token');
+    sessionStorage.setItem('bi.lista.7.contratos', JSON.stringify({ status: 'ATIVO' }));
+    const contextoA = {
+      id: 10, name: 'Teste', email: 't@e.com', login: 'teste.user', auth_type: 'local', status: 'ATIVO',
+      businessUnits: [
+        { business_unit_id: 7, business_unit_name: 'Matriz', business_unit_code: 'MATRIZ', role_id: 1, role_name: 'Administrador' },
+        { business_unit_id: 8, business_unit_name: 'Filial', business_unit_code: 'FILIAL', role_id: 1, role_name: 'Administrador' },
+      ],
+      activeBusinessUnit: { business_unit_id: 7, business_unit_name: 'Matriz', business_unit_code: 'MATRIZ', role_id: 1, role_name: 'Administrador' },
+      activeProject: null, somenteConsulta: false, permissions: [], requiresBusinessUnitSelection: false,
+    };
+    mockApiGet.mockResolvedValue({ data: { success: true, data: contextoA } });
+    mockApiPut.mockResolvedValueOnce({
+      data: {
+        success: true, message: 'Contexto definido com sucesso.',
+        data: { ...contextoA, activeBusinessUnit: contextoA.businessUnits[1], activeProject: { id: 30, codigo: 'P30', nome: 'Projeto 30', label: 'P30 - Projeto 30' } },
+      },
+    });
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let mudou = false;
+    await act(async () => { mudou = await result.current.setContext(8, 30); });
+    expect(mudou).toBe(true);
+    expect(mockApiPut).toHaveBeenCalledWith('/auth/context', { business_unit_id: 8, projeto_id: 30 });
+    expect(result.current.activeBU?.business_unit_id).toBe(8);
+    expect(result.current.activeProjectId).toBe(30);
+    expect(result.current.activeProject?.label).toBe('P30 - Projeto 30');
+    expect(sessionStorage.getItem('bi.lista.7.contratos')).toBeNull();
+
+    await act(async () => { mudou = await result.current.setContext(8, 30); });
+    expect(mudou).toBe(false);
+    expect(mockApiPut).toHaveBeenCalledTimes(1);
+  });
+
+  it('o aviso do contexto ajustado pelo servidor (CTX-02) aparece e recarrega o contexto', async () => {
+    localStorage.setItem('token', 'access-token');
+    localStorage.setItem('refresh_token', 'refresh-token');
+    mockApiGet.mockResolvedValue({
+      data: { success: true, data: { id: 10, name: 'Teste', login: 'teste.user', businessUnits: [], activeBusinessUnit: null, permissions: [], somenteConsulta: true } },
+    });
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.somenteConsulta).toBe(true);
+    const chamadas = mockApiGet.mock.calls.length;
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('techub:context-notice', {
+        detail: { code: 'context_invalidated', target: 'empresa', message: 'A empresa selecionada deixou de estar disponível para você. Selecione a empresa para continuar.' },
+      }));
+    });
+    expect(mockNotifyWarning).toHaveBeenCalledWith('A empresa selecionada deixou de estar disponível para você. Selecione a empresa para continuar.');
+    await waitFor(() => expect(mockApiGet.mock.calls.length).toBe(chamadas + 1));
+    expect(mockApiGet).toHaveBeenLastCalledWith('/auth/me');
   });
 });

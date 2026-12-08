@@ -1,0 +1,2972 @@
+{
+ "descricao": "Mudanças de esquema feitas pelas migrations do .NET depois da base (20261129195149_AddCicloCodigoSequence), no formato do catálogo do Node. O Node está congelado: o catalog.snapshot.json continua sendo a base, e cada migration nova do .NET acrescenta aqui o que muda (o ModelMatchesCatalogTests aplica na ordem).",
+ "migrations": [
+  {
+   "id": "20261130194643_B01_EmpresasAdminGlobal",
+   "tables": {
+    "users": {
+     "addColumns": [
+      {
+       "name": "is_global_admin",
+       "type": "boolean",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ]
+    },
+    "business_units": {
+     "alterColumns": [
+      {
+       "name": "name",
+       "type": "string",
+       "length": 255,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addColumns": [
+      {
+       "name": "razao_social",
+       "type": "string",
+       "length": 255,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "cnpj",
+       "type": "string",
+       "length": 14,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "descricao",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "data_inicio_vigencia",
+       "type": "date",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "data_fim_vigencia",
+       "type": "date",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "administrador_user_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "status",
+       "type": "enum",
+       "values": [
+        "ATIVA",
+        "BLOQUEADA",
+        "INATIVA",
+        "ENCERRADA"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "version",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "business_units_cnpj_unique",
+       "unique": true,
+       "columns": [
+        "cnpj"
+       ]
+      },
+      {
+       "name": "idx_business_units_status",
+       "unique": false,
+       "columns": [
+        "status"
+       ]
+      },
+      {
+       "name": "business_units_administrador_user_id_foreign",
+       "unique": false,
+       "columns": [
+        "administrador_user_id"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "business_units_administrador_user_id_foreign",
+       "columns": [
+        "administrador_user_id"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261130205812_B02_Filiais",
+   "observacao": "Bloco B02 (FIL-01/AJ-BI-03): só dados — o módulo filiais garantido no catálogo de permissões e a conversão das filiais atuais. Nenhuma mudança de esquema: os tamanhos de 30 (código) e 120 (descrição) são regra da aplicação; as colunas continuam com 50/200.",
+   "tables": {}
+  },
+  {
+   "id": "20261130221628_B03_Projetos",
+   "observacao": "Bloco B03 (Épico 2, PRJ-01 a PRJ-05): nome com 255, a origem e as cinco situações do Novo OE. As regras da PRJ-01 no banco (código até 10 e Data de Início obrigatória para os não excluídos, CHECKs, e o índice único do nome) entram pela conversão da PRJ-03, depois do relatório sem pendência; o modelo descreve o estado convertido.",
+   "tables": {
+    "projetos": {
+     "alterColumns": [
+      {
+       "name": "nome_projeto",
+       "type": "string",
+       "length": 255,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "status",
+       "type": "enum",
+       "values": [
+        "ATIVO",
+        "INATIVO",
+        "BLOQUEADO",
+        "ENCERRADO",
+        "CANCELADO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addColumns": [
+      {
+       "name": "origem",
+       "type": "enum",
+       "values": [
+        "INTERNO",
+        "INTEGRACAO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "ux_projetos_bu_nome_active",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "nome_projeto",
+        "active_unique_key"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261130232340_B04_ContextoSessao",
+   "observacao": "Bloco B04 (Épico 1, EMP.2 — AJ-USR-02 e CTX-01 a CTX-06): a sessão do servidor com o contexto de trabalho (empresa e Projeto ativos, CTX-02/CTX-03) e a ligação do refresh token com ela. Sem dados a converter (a tabela nasce vazia; os refresh tokens anteriores ficam sem sessão e a renovação cria uma).",
+   "addTables": [
+    {
+     "name": "user_sessions",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "user_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "projeto_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "business_unit_status",
+       "type": "string",
+       "length": 20,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "user_sessions_user_id_foreign",
+       "unique": false,
+       "columns": [
+        "user_id"
+       ]
+      },
+      {
+       "name": "user_sessions_business_unit_id_foreign",
+       "unique": false,
+       "columns": [
+        "business_unit_id"
+       ]
+      },
+      {
+       "name": "user_sessions_projeto_id_foreign",
+       "unique": false,
+       "columns": [
+        "projeto_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "user_sessions_user_id_foreign",
+       "columns": [
+        "user_id"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "user_sessions_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "user_sessions_projeto_id_foreign",
+       "columns": [
+        "projeto_id"
+       ],
+       "referencedTable": "projetos",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": []
+    }
+   ],
+   "tables": {
+    "refresh_tokens": {
+     "addColumns": [
+      {
+       "name": "session_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "refresh_tokens_session_id_foreign",
+       "unique": false,
+       "columns": [
+        "session_id"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "refresh_tokens_session_id_foreign",
+       "columns": [
+        "session_id"
+       ],
+       "referencedTable": "user_sessions",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261201032513_B05_CatalogoEquipamentos",
+   "observacao": "Bloco B05 (Épico 3, CAT-01 a CAT-05): sai o índice único do nome do Modelo (o nome pode repetir) e entra a coluna computada nome_normalizado nos três cadastros simples. Os tamanhos novos (nome 120; Part Number 60; Código do Produto, a coluna codigo_terceiros do Modelo, 40), o índice único do nome normalizado (no lugar do ux_*_bu_nome_active) e os do Part Number e do Código do Produto entram pela conversão da CAT-05, depois do relatório sem pendência; o modelo descreve o estado convertido.",
+   "tables": {
+    "fabricantes": {
+     "alterColumns": [
+      {
+       "name": "nome",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addColumns": [
+      {
+       "name": "nome_normalizado",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false,
+       "generated": {
+        "stored": true
+       }
+      }
+     ],
+     "dropIndexes": [
+      "ux_fabricantes_bu_nome_active"
+     ],
+     "addIndexes": [
+      {
+       "name": "ux_fabricantes_bu_nome_normalizado",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "nome_normalizado"
+       ]
+      }
+     ]
+    },
+    "tecnologias": {
+     "alterColumns": [
+      {
+       "name": "nome",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addColumns": [
+      {
+       "name": "nome_normalizado",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false,
+       "generated": {
+        "stored": true
+       }
+      }
+     ],
+     "dropIndexes": [
+      "ux_tecnologias_bu_nome_active"
+     ],
+     "addIndexes": [
+      {
+       "name": "ux_tecnologias_bu_nome_normalizado",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "nome_normalizado"
+       ]
+      }
+     ]
+    },
+    "tipos_ativo": {
+     "alterColumns": [
+      {
+       "name": "nome",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addColumns": [
+      {
+       "name": "nome_normalizado",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false,
+       "generated": {
+        "stored": true
+       }
+      }
+     ],
+     "dropIndexes": [
+      "ux_tipos_ativo_bu_nome_active"
+     ],
+     "addIndexes": [
+      {
+       "name": "ux_tipos_ativo_bu_nome_normalizado",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "nome_normalizado"
+       ]
+      }
+     ]
+    },
+    "modelos_ativo": {
+     "alterColumns": [
+      {
+       "name": "nome",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "part_number",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "codigo_terceiros",
+       "type": "string",
+       "length": 40,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "dropIndexes": [
+      "ux_modelos_ativo_bu_nome_active"
+     ],
+     "addIndexes": [
+      {
+       "name": "ux_modelos_ativo_bu_part_number",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "part_number",
+        "active_unique_key"
+       ]
+      },
+      {
+       "name": "ux_modelos_ativo_bu_codigo_produto",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "codigo_terceiros",
+        "active_unique_key"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261201043249_B06_ClienteLoja",
+   "observacao": "Bloco B06 (Épico 4, CLI-01/CLI-02/CLI-03/CLI-08): Razão Social e Nome Fantasia com 255, o endereço em campos (endereco continua sendo o logradouro), Tipo, Responsável, origem e a marca do Código de Terceiros conferido. Sai o ux_clientes_bu_cnpj_endereco_active; entram o único de CNPJ + endereço (filtrado pelo endereço em campos, [numero] IS NOT NULL) e o do Código de Terceiros (filtrado pelo código conferido pela CLI-01). Nenhum dado convertido.",
+   "tables": {
+    "clientes": {
+     "alterColumns": [
+      {
+       "name": "razao_social",
+       "type": "string",
+       "length": 255,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "nome_fantasia",
+       "type": "string",
+       "length": 255,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "addColumns": [
+      {
+       "name": "numero",
+       "type": "string",
+       "length": 10,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "complemento",
+       "type": "string",
+       "length": 100,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "bairro",
+       "type": "string",
+       "length": 100,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "cidade",
+       "type": "string",
+       "length": 100,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "uf",
+       "type": "string",
+       "length": 2,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "cep",
+       "type": "string",
+       "length": 9,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "codigo_terceiros_conferido",
+       "type": "boolean",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "tipo",
+       "type": "enum",
+       "values": [
+        "MATRIZ",
+        "FILIAL",
+        "CD",
+        "LOJA",
+        "ESCRITORIO",
+        "UNIDADE",
+        "OUTRO"
+       ],
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_nome",
+       "type": "string",
+       "length": 150,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_email",
+       "type": "string",
+       "length": 150,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_telefone",
+       "type": "string",
+       "length": 20,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "origem",
+       "type": "enum",
+       "values": [
+        "INTERNO",
+        "INTEGRACAO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "dropIndexes": [
+      "ux_clientes_bu_cnpj_endereco_active"
+     ],
+     "addIndexes": [
+      {
+       "name": "ux_clientes_bu_cnpj_endereco",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "cnpj",
+        "endereco",
+        "numero",
+        "complemento",
+        "cep"
+       ]
+      },
+      {
+       "name": "ux_clientes_bu_codigo_terceiros",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "codigo_terceiros"
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261201114656_B07_VinculoCliente",
+   "observacao": "Bloco B07 (Épico 4, CLI-04/CLI-05/CLI-06): a tabela do Vínculo de Cliente (loja, Projeto, Contrato opcional, vigência em date, situação Ativo/Encerrado, a marca Encerrado antes do início, justificativa) e a da cobertura dos ciclos de cada loja (o token das operações simultâneas da CLI-05). Dados: o módulo vinculos_clientes no catálogo de permissões com o papel Administrador, e os clientes excluídos logicamente (inativação anterior à CLI-06) de volta como Inativos.",
+   "addTables": [
+    {
+     "name": "vinculos_clientes",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "cliente_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "projeto_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "contrato_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "vigencia_inicial",
+       "type": "date",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "vigencia_final",
+       "type": "date",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "status",
+       "type": "enum",
+       "values": [
+        "ATIVO",
+        "ENCERRADO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "encerrado_antes_do_inicio",
+       "type": "boolean",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "justificativa",
+       "type": "string",
+       "length": 500,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "version",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "idx_vinculos_clientes_bu_cliente",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "cliente_id"
+       ]
+      },
+      {
+       "name": "idx_vinculos_clientes_bu_projeto_status",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "projeto_id",
+        "status"
+       ]
+      },
+      {
+       "name": "vinculos_clientes_cliente_id_foreign",
+       "unique": false,
+       "columns": [
+        "cliente_id"
+       ]
+      },
+      {
+       "name": "vinculos_clientes_projeto_id_foreign",
+       "unique": false,
+       "columns": [
+        "projeto_id"
+       ]
+      },
+      {
+       "name": "vinculos_clientes_contrato_id_foreign",
+       "unique": false,
+       "columns": [
+        "contrato_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "vinculos_clientes_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "vinculos_clientes_cliente_id_foreign",
+       "columns": [
+        "cliente_id"
+       ],
+       "referencedTable": "clientes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "vinculos_clientes_projeto_id_foreign",
+       "columns": [
+        "projeto_id"
+       ],
+       "referencedTable": "projetos",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "vinculos_clientes_contrato_id_foreign",
+       "columns": [
+        "contrato_id"
+       ],
+       "referencedTable": "contratos",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_vinculos_clientes_status",
+       "expression": "[status] IN (N'ATIVO', N'ENCERRADO')"
+      },
+      {
+       "name": "CK_vinculos_clientes_vigencia",
+       "expression": "[vigencia_final] IS NULL OR [vigencia_final] >= [vigencia_inicial]"
+      }
+     ]
+    },
+    {
+     "name": "vinculos_clientes_cobertura",
+     "comment": null,
+     "primaryKey": [
+      "cliente_id"
+     ],
+     "columns": [
+      {
+       "name": "cliente_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "version",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "vinculos_clientes_cobertura_business_unit_id_foreign",
+       "unique": false,
+       "columns": [
+        "business_unit_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "vinculos_clientes_cobertura_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "vinculos_clientes_cobertura_cliente_id_foreign",
+       "columns": [
+        "cliente_id"
+       ],
+       "referencedTable": "clientes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": []
+    }
+   ],
+   "tables": {}
+  },
+  {
+   "id": "20261201131347_B08_ConversaoLocalidades",
+   "observacao": "Bloco B08 (CLI-07): o \"Código da loja na planilha\", a Localidade de origem e a observação da conversão em clientes; a tabela vinculos_clientes_origens (as ligações antigas de cada Vínculo de Cliente convertido). A conversão dos dados é SQL da migration (só sem impedimento).",
+   "addTables": [
+    {
+     "name": "vinculos_clientes_origens",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "vinculo_cliente_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "tabela_origem",
+       "type": "string",
+       "length": 20,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "registro_origem_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "ux_vinculos_clientes_origens",
+       "unique": true,
+       "columns": [
+        "vinculo_cliente_id",
+        "tabela_origem",
+        "registro_origem_id"
+       ]
+      },
+      {
+       "name": "vinculos_clientes_origens_business_unit_id_foreign",
+       "unique": false,
+       "columns": [
+        "business_unit_id"
+       ]
+      },
+      {
+       "name": "idx_vinculos_clientes_origens_registro",
+       "unique": false,
+       "columns": [
+        "tabela_origem",
+        "registro_origem_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "vinculos_clientes_origens_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "vinculos_clientes_origens_vinculo_cliente_id_foreign",
+       "columns": [
+        "vinculo_cliente_id"
+       ],
+       "referencedTable": "vinculos_clientes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_vinculos_clientes_origens_tabela",
+       "expression": "[tabela_origem] IN (N'cliente_projetos', N'cliente_contratos')"
+      }
+     ]
+    }
+   ],
+   "tables": {
+    "clientes": {
+     "addColumns": [
+      {
+       "name": "codigo_loja_planilha",
+       "type": "string",
+       "length": 50,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "localidade_origem_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "observacao",
+       "type": "string",
+       "length": 255,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261201160914_B10_EventosVersaoCodigosAtivo",
+   "observacao": "Bloco B10 (ABI-14, AJ-ABI-01, ABI-12): sem tabela nem coluna nova e sem mudança de tipo. A versão do ciclo (base_instalada_ciclos.version) passa a começar em 1 (padrão da coluna; as atuais somam 1). CHECKs novos WITH NOCHECK (as linhas antigas não são conferidas; as gravações novas, sim): ativos.status só ATIVO/BAIXADO (a coluna continua nvarchar(13)), número de série até 100 e número do Contrato até 50 (as colunas continuam com 120). Dados: o módulo ativos_reversao_baixa no catálogo de permissões com o papel Administrador e a conversão da ABI-12 (só com o relatório de verificação vazio).",
+   "tables": {}
+  },
+  {
+   "id": "20261201173413_B11_MaquinaEstadosConferenciaAditivo",
+   "observacao": "Bloco B11 (ABI-07, ABI-10, ABI-13): contratos.contrato_pai_id (FK para contratos, índice, CHECK chk_contratos_pai_do_aditivo: só no Aditivo e nunca ele mesmo) e base_instalada_ciclos.aditivo_id (FK para contratos, índice). Sem mudança de tipo: o CHECK do status do ciclo passa a ter EM_MOVIMENTACAO e não ter INATIVO (WITH NOCHECK, conferido de novo quando nada o viola; a coluna continua nvarchar(21)); o índice único ux_base_instalada_single_active_cycle (e a coluna gerada single_active_cycle_key) passa a filtrar pelo status vigente (Pendente, Em implantação ou Ativo) — o filtro não entra nesta trava. Dados: a conversão do status legado Inativo em Encerrado, a volta dos Cancelados com exclusão lógica (marca CICLOS_CONVERSAO_ABI07) e a dos ciclos de Aditivo com Contrato pai (nada a converter na migration: a coluna nasce vazia).",
+   "tables": {
+    "contratos": {
+     "addColumns": [
+      {
+       "name": "contrato_pai_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "idx_contratos_contrato_pai",
+       "unique": false,
+       "columns": [
+        "contrato_pai_id"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "contratos_contrato_pai_id_foreign",
+       "columns": [
+        "contrato_pai_id"
+       ],
+       "referencedTable": "contratos",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    },
+    "base_instalada_ciclos": {
+     "addColumns": [
+      {
+       "name": "aditivo_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "idx_base_instalada_ciclos_aditivo",
+       "unique": false,
+       "columns": [
+        "aditivo_id"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "base_instalada_ciclos_aditivo_id_foreign",
+       "columns": [
+        "aditivo_id"
+       ],
+       "referencedTable": "contratos",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261201193442_B12_MovimentacoesTrocaTecnica",
+   "observacao": "Bloco B12 (ABI-08, ABI-09, ABI-17): a movimentação do ciclo — base_instalada_ciclos.ciclo_origem_id (FK para base_instalada_ciclos, índice), motivo_movimentacao (CHECK: TROCA_ENDERECO, DEVOLUCAO_CICLO_NOVO, MUDANCA_CONTRATO, MUDANCA_PROJETO) e data_saida_localidade_origem. As colunas nascem vazias (sem conversão). A troca técnica não ganha coluna: a referência continua em ciclo_substituto_id.",
+   "tables": {
+    "base_instalada_ciclos": {
+     "addColumns": [
+      {
+       "name": "ciclo_origem_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "motivo_movimentacao",
+       "type": "enum",
+       "values": [
+        "TROCA_ENDERECO",
+        "DEVOLUCAO_CICLO_NOVO",
+        "MUDANCA_CONTRATO",
+        "MUDANCA_PROJETO"
+       ],
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "data_saida_localidade_origem",
+       "type": "date",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "idx_base_instalada_ciclos_ciclo_origem",
+       "unique": false,
+       "columns": [
+        "ciclo_origem_id"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "base_instalada_ciclos_ciclo_origem_id_foreign",
+       "columns": [
+        "ciclo_origem_id"
+       ],
+       "referencedTable": "base_instalada_ciclos",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261201224843_B13_SolicitacoesConciliacaoOe",
+   "observacao": "Bloco B13 (ABI-01, ABI-02): as Solicitações de Conciliação do Novo OE — oe_solicitacoes (uma por empresa e Nº: situação, versão vigente e decidida, abertura no OE, dados da fila copiados da versão vigente, campos da decisão, do conflito de versão e da resposta ao OE), oe_solicitacao_versoes (cada versão com os JSONs e a resposta do primeiro recebimento; índice único da idempotência empresa + Nº + versão), oe_solicitacao_itens (Ativos e ciclos de cada versão, sem FK para os identificadores do OE) e oe_solicitacao_dependencias. Tabelas novas e vazias: CHECKs sem WITH NOCHECK. Dados: o módulo solicitacoes_oe no catálogo de permissões com o papel Administrador. A configuração da integração fica em system_configs (sem tabela).",
+   "addTables": [
+    {
+     "name": "oe_solicitacoes",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_solicitacao",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "tipo_operacao",
+       "type": "enum",
+       "values": [
+        "INCLUSAO_CICLO",
+        "MUDANCA_STATUS",
+        "DEVOLUCAO",
+        "ENCERRAMENTO",
+        "CANCELAMENTO",
+        "TROCA_TECNICA",
+        "RETIRADA_COBRANCA",
+        "CORRECAO_DADOS",
+        "MUDANCA_VINCULO",
+        "TROCA_ENDERECO",
+        "DESISTENCIA_TROCA_ENDERECO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "situacao",
+       "type": "enum",
+       "values": [
+        "AGUARDANDO_ANALISE",
+        "EM_REANALISE",
+        "AGUARDANDO_CORRECAO_OE",
+        "CONFIRMADA",
+        "RECUSADA",
+        "CONFLITO_VERSAO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao_vigente",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao_decidida",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "aberta_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_oe_nome",
+       "type": "string",
+       "length": 200,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_oe_login",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "solicitacao_relacionada",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "obsoleta",
+       "type": "boolean",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "projeto_codigo",
+       "type": "string",
+       "length": 30,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_contrato",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "loja_codigo_terceiros",
+       "type": "string",
+       "length": 30,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "loja_nome",
+       "type": "string",
+       "length": 200,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "modelo_part_number",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_serie_proposto",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_serie",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "ciclo_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "id_ciclo_oe",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "motivo_reanalise",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "solicitacao_recusada_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "conflito_situacao",
+       "type": "enum",
+       "values": [
+        "EM_CONCILIACAO",
+        "CONCILIADO",
+        "PENDENTE_REGULARIZACAO"
+       ],
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "resposta_situacao",
+       "type": "enum",
+       "values": [
+        "AGUARDANDO_ENTREGA",
+        "ACEITA_MIDDLEWARE",
+        "ENTREGUE_OE",
+        "FALHA_ENTREGA"
+       ],
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "resposta_evento_id",
+       "type": "string",
+       "length": 36,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "decidida_por",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "decidida_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "motivo_decisao",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "version",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "ux_oe_solicitacoes_bu_numero",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "numero_solicitacao"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacoes_bu_situacao_aberta",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "situacao",
+        "aberta_em"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacoes_bu_projeto",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "projeto_codigo"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacoes_bu_ciclo",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "ciclo_id"
+       ]
+      },
+      {
+       "name": "oe_solicitacoes_solicitacao_recusada_id_foreign",
+       "unique": false,
+       "columns": [
+        "solicitacao_recusada_id"
+       ]
+      },
+      {
+       "name": "oe_solicitacoes_decidida_por_foreign",
+       "unique": false,
+       "columns": [
+        "decidida_por"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "oe_solicitacoes_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacoes_solicitacao_recusada_id_foreign",
+       "columns": [
+        "solicitacao_recusada_id"
+       ],
+       "referencedTable": "oe_solicitacoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacoes_decidida_por_foreign",
+       "columns": [
+        "decidida_por"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_oe_solicitacoes_situacao",
+       "expression": "[situacao] IN (N'AGUARDANDO_ANALISE', N'EM_REANALISE', N'AGUARDANDO_CORRECAO_OE', N'CONFIRMADA', N'RECUSADA', N'CONFLITO_VERSAO')"
+      },
+      {
+       "name": "CK_oe_solicitacoes_tipo_operacao",
+       "expression": "[tipo_operacao] IN (N'INCLUSAO_CICLO', N'MUDANCA_STATUS', N'DEVOLUCAO', N'ENCERRAMENTO', N'CANCELAMENTO', N'TROCA_TECNICA', N'RETIRADA_COBRANCA', N'CORRECAO_DADOS', N'MUDANCA_VINCULO', N'TROCA_ENDERECO', N'DESISTENCIA_TROCA_ENDERECO')"
+      },
+      {
+       "name": "CK_oe_solicitacoes_conflito_situacao",
+       "expression": "[conflito_situacao] IS NULL OR [conflito_situacao] IN (N'EM_CONCILIACAO', N'CONCILIADO', N'PENDENTE_REGULARIZACAO')"
+      },
+      {
+       "name": "CK_oe_solicitacoes_resposta_situacao",
+       "expression": "[resposta_situacao] IS NULL OR [resposta_situacao] IN (N'AGUARDANDO_ENTREGA', N'ACEITA_MIDDLEWARE', N'ENTREGUE_OE', N'FALHA_ENTREGA')"
+      },
+      {
+       "name": "CK_oe_solicitacoes_versao",
+       "expression": "[versao_vigente] >= 1 AND ([versao_decidida] IS NULL OR [versao_decidida] >= 1)"
+      }
+     ]
+    },
+    {
+     "name": "oe_solicitacao_versoes",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "solicitacao_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_solicitacao",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "situacao_versao",
+       "type": "enum",
+       "values": [
+        "VIGENTE",
+        "SUBSTITUIDA",
+        "CONFLITO_VERSAO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "tipo_operacao",
+       "type": "enum",
+       "values": [
+        "INCLUSAO_CICLO",
+        "MUDANCA_STATUS",
+        "DEVOLUCAO",
+        "ENCERRAMENTO",
+        "CANCELAMENTO",
+        "TROCA_TECNICA",
+        "RETIRADA_COBRANCA",
+        "CORRECAO_DADOS",
+        "MUDANCA_VINCULO",
+        "TROCA_ENDERECO",
+        "DESISTENCIA_TROCA_ENDERECO"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_oe_nome",
+       "type": "string",
+       "length": 200,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "responsavel_oe_login",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao_registrada_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "recebida_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "justificativa",
+       "type": "string",
+       "length": 2000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "solicitacao_relacionada",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "dados_propostos_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "valores_anteriores_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "cadastros_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "documentos_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "resposta_status",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "resposta_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "ux_oe_solicitacao_versoes_chave",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "numero_solicitacao",
+        "versao"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacao_versoes_solicitacao",
+       "unique": false,
+       "columns": [
+        "solicitacao_id",
+        "versao"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "oe_solicitacao_versoes_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacao_versoes_solicitacao_id_foreign",
+       "columns": [
+        "solicitacao_id"
+       ],
+       "referencedTable": "oe_solicitacoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_oe_solicitacao_versoes_situacao",
+       "expression": "[situacao_versao] IN (N'VIGENTE', N'SUBSTITUIDA', N'CONFLITO_VERSAO')"
+      },
+      {
+       "name": "CK_oe_solicitacao_versoes_tipo_operacao",
+       "expression": "[tipo_operacao] IN (N'INCLUSAO_CICLO', N'MUDANCA_STATUS', N'DEVOLUCAO', N'ENCERRAMENTO', N'CANCELAMENTO', N'TROCA_TECNICA', N'RETIRADA_COBRANCA', N'CORRECAO_DADOS', N'MUDANCA_VINCULO', N'TROCA_ENDERECO', N'DESISTENCIA_TROCA_ENDERECO')"
+      },
+      {
+       "name": "CK_oe_solicitacao_versoes_versao",
+       "expression": "[versao] >= 1"
+      }
+     ]
+    },
+    {
+     "name": "oe_solicitacao_itens",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "solicitacao_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "ordem",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "papel",
+       "type": "enum",
+       "values": [
+        "ORIGEM",
+        "DESTINO",
+        "SUBSTITUIDO",
+        "NOVO"
+       ],
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "id_ciclo_oe",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "ciclo_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_serie",
+       "type": "string",
+       "length": 120,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "ativo_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "idx_oe_solicitacao_itens_solicitacao",
+       "unique": false,
+       "columns": [
+        "solicitacao_id",
+        "versao"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacao_itens_bu_ciclo",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "ciclo_id"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacao_itens_bu_serie",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "numero_serie"
+       ]
+      },
+      {
+       "name": "oe_solicitacao_itens_versao_id_foreign",
+       "unique": false,
+       "columns": [
+        "versao_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "oe_solicitacao_itens_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacao_itens_solicitacao_id_foreign",
+       "columns": [
+        "solicitacao_id"
+       ],
+       "referencedTable": "oe_solicitacoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacao_itens_versao_id_foreign",
+       "columns": [
+        "versao_id"
+       ],
+       "referencedTable": "oe_solicitacao_versoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_oe_solicitacao_itens_papel",
+       "expression": "[papel] IS NULL OR [papel] IN (N'ORIGEM', N'DESTINO', N'SUBSTITUIDO', N'NOVO')"
+      }
+     ]
+    },
+    {
+     "name": "oe_solicitacao_dependencias",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "solicitacao_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "versao",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "tipo",
+       "type": "enum",
+       "values": [
+        "DEPENDENCIA",
+        "RELACIONADA"
+       ],
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "numero_solicitacao",
+       "type": "string",
+       "length": 60,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "idx_oe_solicitacao_dependencias_solicitacao",
+       "unique": false,
+       "columns": [
+        "solicitacao_id",
+        "versao"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacao_dependencias_bu_numero",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "numero_solicitacao"
+       ]
+      },
+      {
+       "name": "oe_solicitacao_dependencias_versao_id_foreign",
+       "unique": false,
+       "columns": [
+        "versao_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "oe_solicitacao_dependencias_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacao_dependencias_solicitacao_id_foreign",
+       "columns": [
+        "solicitacao_id"
+       ],
+       "referencedTable": "oe_solicitacoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_solicitacao_dependencias_versao_id_foreign",
+       "columns": [
+        "versao_id"
+       ],
+       "referencedTable": "oe_solicitacao_versoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_oe_solicitacao_dependencias_tipo",
+       "expression": "[tipo] IN (N'DEPENDENCIA', N'RELACIONADA')"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "20261202164332_B14_DecisaoSolicitacoesOe",
+   "observacao": "Bloco B14 (ABI-03, ABI-04): a decisão das Solicitações de Conciliação — oe_solicitacoes ganha a decisão gravada (decisao, CHECK CONFIRMADA/RECUSADA), o estado operacional enviado ao OE (decisao_estado_json), a data da entrega ao OE confirmada pelo middleware (resposta_entregue_em, índice pelo evento da resposta), o resultado da conciliação (conflito_versao_oe, conflito_divergencias_json, conflito_resultado_json, conflito_atualizado_em) e a regularização (regularizada_por com FK para users, regularizada_em, regularizacao_justificativa). Colunas novas e vazias (CHECK sem WITH NOCHECK). Dados: a decisão das já Confirmadas ou Recusadas. Sem permissão nova (solicitacoes_oe alterar já no módulo do B13).",
+   "tables": {
+    "oe_solicitacoes": {
+     "addColumns": [
+      {
+       "name": "decisao",
+       "type": "enum",
+       "values": [
+        "CONFIRMADA",
+        "RECUSADA"
+       ],
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "decisao_estado_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "resposta_entregue_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "conflito_versao_oe",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "conflito_divergencias_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "conflito_resultado_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "conflito_atualizado_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "regularizada_por",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "regularizada_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "regularizacao_justificativa",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "oe_solicitacoes_regularizada_por_foreign",
+       "unique": false,
+       "columns": [
+        "regularizada_por"
+       ]
+      },
+      {
+       "name": "idx_oe_solicitacoes_resposta_evento",
+       "unique": false,
+       "columns": [
+        "resposta_evento_id"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "oe_solicitacoes_regularizada_por_foreign",
+       "columns": [
+        "regularizada_por"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "20261207130952_B15_ReanaliseMovimentacoesEstadoDiarioPendencias",
+   "observacao": "Bloco B15 (ABI-05, ABI-06, ABI-15, ABI-16): em oe_solicitacoes, o último pedido de correção ao OE (correcao_inconsistencia, correcao_o_que_corrigir, correcao_campos_json, correcao_solicitada_por com FK para users, correcao_solicitada_em) e nova_versao_apos_correcao; tabelas novas oe_estado_execucoes (execuções do estado diário, manual e carga inicial; uma Em andamento por empresa pelo índice único filtrado), oe_estado_lotes (lotes com o evento e a entrega; índice único execução + lote) e integracao_pendencias_ciencia (ciência das pendências de integração; uma por empresa, origem e item). Sem conversão, sem permissão nova.",
+   "addTables": [
+    {
+     "name": "oe_estado_execucoes",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "tipo",
+       "type": "string",
+       "length": 15,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "situacao",
+       "type": "string",
+       "length": 22,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "iniciada_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "concluida_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "base_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "encerrados_desde",
+       "type": "date",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "ciclos_enviados",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "total_lotes",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "lotes_com_falha",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "usuario_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "mensagem",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "idx_oe_estado_execucoes_bu_iniciada",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "iniciada_em"
+       ]
+      },
+      {
+       "name": "ux_oe_estado_execucoes_em_andamento",
+       "unique": true,
+       "columns": [
+        "business_unit_id"
+       ]
+      },
+      {
+       "name": "oe_estado_execucoes_usuario_id_foreign",
+       "unique": false,
+       "columns": [
+        "usuario_id"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "oe_estado_execucoes_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_estado_execucoes_usuario_id_foreign",
+       "columns": [
+        "usuario_id"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_oe_estado_execucoes_tipo",
+       "expression": "[tipo] IN (N'DIARIA', N'MANUAL', N'CARGA_INICIAL')"
+      },
+      {
+       "name": "CK_oe_estado_execucoes_situacao",
+       "expression": "[situacao] IN (N'EM_ANDAMENTO', N'CONCLUIDA', N'CONCLUIDA_COM_FALHAS', N'FALHOU')"
+      }
+     ]
+    },
+    {
+     "name": "oe_estado_lotes",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "execucao_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "lote",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "total_lotes",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "event_id",
+       "type": "string",
+       "length": 36,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "quantidade_ciclos",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "ciclo_ids_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "situacao_entrega",
+       "type": "string",
+       "length": 18,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "ux_oe_estado_lotes_execucao_lote",
+       "unique": true,
+       "columns": [
+        "execucao_id",
+        "lote"
+       ]
+      },
+      {
+       "name": "idx_oe_estado_lotes_evento",
+       "unique": false,
+       "columns": [
+        "event_id"
+       ]
+      },
+      {
+       "name": "idx_oe_estado_lotes_bu_situacao",
+       "unique": false,
+       "columns": [
+        "business_unit_id",
+        "situacao_entrega"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "oe_estado_lotes_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "oe_estado_lotes_execucao_id_foreign",
+       "columns": [
+        "execucao_id"
+       ],
+       "referencedTable": "oe_estado_execucoes",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_oe_estado_lotes_situacao_entrega",
+       "expression": "[situacao_entrega] IN (N'AGUARDANDO_ENTREGA', N'ENTREGUE', N'FALHA_ENTREGA')"
+      },
+      {
+       "name": "CK_oe_estado_lotes_lote",
+       "expression": "[lote] >= 1 AND [lote] <= [total_lotes]"
+      }
+     ]
+    },
+    {
+     "name": "integracao_pendencias_ciencia",
+     "comment": null,
+     "primaryKey": [
+      "id"
+     ],
+     "columns": [
+      {
+       "name": "id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": true
+      },
+      {
+       "name": "business_unit_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "origem",
+       "type": "string",
+       "length": 15,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "referencia_id",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "observacao",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "registrada_por",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "registrada_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "created_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "updated_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      },
+      {
+       "name": "deleted_at",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      }
+     ],
+     "indexes": [
+      {
+       "name": "ux_integracao_pendencias_ciencia_item",
+       "unique": true,
+       "columns": [
+        "business_unit_id",
+        "origem",
+        "referencia_id"
+       ]
+      },
+      {
+       "name": "integracao_pendencias_ciencia_registrada_por_foreign",
+       "unique": false,
+       "columns": [
+        "registrada_por"
+       ]
+      }
+     ],
+     "foreignKeys": [
+      {
+       "name": "integracao_pendencias_ciencia_business_unit_id_foreign",
+       "columns": [
+        "business_unit_id"
+       ],
+       "referencedTable": "business_units",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      },
+      {
+       "name": "integracao_pendencias_ciencia_registrada_por_foreign",
+       "columns": [
+        "registrada_por"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ],
+     "checks": [
+      {
+       "name": "CK_integracao_pendencias_ciencia_origem",
+       "expression": "[origem] IN (N'ENTREGA', N'EVENTO', N'RECEBIMENTO_OE')"
+      }
+     ]
+    }
+   ],
+   "tables": {
+    "oe_solicitacoes": {
+     "addColumns": [
+      {
+       "name": "correcao_inconsistencia",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "correcao_o_que_corrigir",
+       "type": "string",
+       "length": 1000,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "correcao_campos_json",
+       "type": "text",
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "correcao_solicitada_por",
+       "type": "integer",
+       "unsigned": true,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "correcao_solicitada_em",
+       "type": "timestamp",
+       "precision": 0,
+       "unsigned": false,
+       "nullable": true,
+       "autoIncrement": false
+      },
+      {
+       "name": "nova_versao_apos_correcao",
+       "type": "boolean",
+       "unsigned": false,
+       "nullable": false,
+       "autoIncrement": false
+      }
+     ],
+     "addIndexes": [
+      {
+       "name": "oe_solicitacoes_correcao_solicitada_por_foreign",
+       "unique": false,
+       "columns": [
+        "correcao_solicitada_por"
+       ]
+      }
+     ],
+     "addForeignKeys": [
+      {
+       "name": "oe_solicitacoes_correcao_solicitada_por_foreign",
+       "columns": [
+        "correcao_solicitada_por"
+       ],
+       "referencedTable": "users",
+       "referencedColumns": [
+        "id"
+       ],
+       "onDelete": "NO ACTION",
+       "onUpdate": "NO ACTION"
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

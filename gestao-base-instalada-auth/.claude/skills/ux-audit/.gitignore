@@ -1,0 +1,9 @@
+# Eval harness + local captures (not part of the shipped skill)
+evals/
+*-workspace/
+ux-audit-captures/
+.captures/
+
+# OS / editor cruft
+.DS_Store
+*.swp

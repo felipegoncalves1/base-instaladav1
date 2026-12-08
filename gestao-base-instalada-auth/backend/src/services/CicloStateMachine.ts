@@ -1,4 +1,5 @@
 import { CicloStatus, CICLO_STATUS_LABELS, TERMINAL_STATUSES } from '../types/CicloStatus';
+import { nowSaoPauloDateTime, todaySaoPaulo } from '../utils/saoPauloTime';
 
 // ─── Linear status order (for retrocession detection) ────────────────────────
 // CANCELADO is a special terminal with no position in the linear chain.
@@ -240,9 +241,9 @@ export class CicloStateMachine {
     actorId: number,
     extraFields?: Record<string, any>
   ): Record<string, any> {
-    const now = dataEvento || new Date().toISOString().substring(0, 10);
+    const now = dataEvento || todaySaoPaulo();
     const updates: Record<string, any> = {
-      ultimo_status_em:        new Date().toISOString().slice(0, 19).replace('T', ' '),
+      ultimo_status_em:        nowSaoPauloDateTime(),
       ultimo_status_por:       actorId,
       justificativa_transicao: justificativa || null,
     };

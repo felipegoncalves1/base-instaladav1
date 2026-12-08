@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Testes contra SQL Server REAL (ADR-026): só rodam com a variável BI_SQLSERVER_TEST_CONNECTION definida (senão aparecem como ignorados). A suíte
+    cria um banco dedicado bi_tests_<data>_<sufixo> a partir das migrations do EF e o apaga no fim. Cobre o que o EF InMemory não cobre: migrations,
+    collation, índices únicos filtrados, SEQUENCE, gravações condicionais e corridas, reserva de webhooks, consultas traduzidas, transações da
+    integração e a gravação da ferramenta de carga (SqlBulkCopy).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Techub.BaseInstalada.Data\Techub.BaseInstalada.Data.csproj" />
+    <ProjectReference Include="..\..\tools\Techub.BaseInstalada.DataLoad\Techub.BaseInstalada.DataLoad.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\docs\carga-ciclo-codigo.sql" Link="Docs\carga-ciclo-codigo.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

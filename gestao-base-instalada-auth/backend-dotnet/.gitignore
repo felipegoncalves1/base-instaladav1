@@ -1,0 +1,8 @@
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+artifacts/
+# Anexos do desenvolvimento (UPLOAD_DIR padrão desde a B15 parte 2, ADR-043): arquivos dos usuários, nunca versionar
+uploads/

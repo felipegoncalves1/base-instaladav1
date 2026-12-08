@@ -3,6 +3,7 @@ import { AuditService } from './AuditService';
 import { computeFieldChanges } from '../utils/domainEventDiff';
 import { EntitySnapshotService } from './EntitySnapshotService';
 import type { OperationalScope } from './OperationalScopeService';
+import { versionedUpdate } from '../utils/concurrency';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -54,7 +55,7 @@ export class LocalidadesService {
   /** Validate that cliente belongs to BU */
   private static async assertClienteBelongsToBu(clienteId: number, buId: number): Promise<void> {
     const c = await db('clientes').where({ id: clienteId, business_unit_id: buId }).whereNull('deleted_at').first();
-    if (!c) throw Object.assign(new Error('Cliente não encontrado ou não pertence à BU ativa.'), { status: 400 });
+    if (!c) throw Object.assign(new Error('Cliente não encontrado ou não pertence à BU ativa.'), { status: 400, field: 'cliente_id' });
   }
 
   /** Validate that localidade belongs to BU + is active + belongs to client */
@@ -64,10 +65,10 @@ export class LocalidadesService {
     clienteId: number | null
   ): Promise<void> {
     const loc = await db('localidades').where({ id: localidadeId, business_unit_id: buId }).whereNull('deleted_at').first();
-    if (!loc) throw Object.assign(new Error('Localidade não encontrada ou não pertence à BU ativa.'), { status: 400 });
-    if (loc.status !== 'ATIVO') throw Object.assign(new Error('Localidade não está ativa.'), { status: 400 });
+    if (!loc) throw Object.assign(new Error('Localidade não encontrada ou não pertence à BU ativa.'), { status: 400, field: 'localidade_id' });
+    if (loc.status !== 'ATIVO') throw Object.assign(new Error('Localidade não está ativa.'), { status: 400, field: 'localidade_id' });
     if (clienteId && loc.cliente_id !== clienteId) {
-      throw Object.assign(new Error('Localidade não pertence ao cliente informado no ciclo.'), { status: 400 });
+      throw Object.assign(new Error('Localidade não pertence ao cliente informado no ciclo.'), { status: 400, field: 'localidade_id' });
     }
   }
 
@@ -161,13 +162,13 @@ export class LocalidadesService {
     ip?: string,
     ua?: string
   ): Promise<{ id: number }> {
-    if (!payload.nome?.trim()) throw Object.assign(new Error('Nome é obrigatório.'), { status: 400 });
-    if (!payload.cliente_id)   throw Object.assign(new Error('Cliente é obrigatório.'), { status: 400 });
+    if (!payload.nome?.trim()) throw Object.assign(new Error('Nome é obrigatório.'), { status: 400, field: 'nome' });
+    if (!payload.cliente_id)   throw Object.assign(new Error('Cliente é obrigatório.'), { status: 400, field: 'cliente_id' });
 
     await this.assertClienteBelongsToBu(payload.cliente_id, buId);
 
     if (payload.tipo_localidade && !VALID_TIPOS.includes(payload.tipo_localidade as any)) {
-      throw Object.assign(new Error('Tipo de localidade inválido.'), { status: 400 });
+      throw Object.assign(new Error('Tipo de localidade inválido.'), { status: 400, field: 'tipo_localidade' });
     }
 
     // Check duplicate codigo_localidade per client
@@ -175,7 +176,7 @@ export class LocalidadesService {
       const dup = await db('localidades')
         .where({ business_unit_id: buId, cliente_id: payload.cliente_id, codigo_localidade: payload.codigo_localidade.trim() })
         .whereNull('deleted_at').first();
-      if (dup) throw Object.assign(new Error('Código de localidade já existe para este cliente.'), { status: 409 });
+      if (dup) throw Object.assign(new Error('Código de localidade já existe para este cliente.'), { status: 409, field: 'codigo_localidade' });
     }
 
     const [id] = await db('localidades').insert({
@@ -232,17 +233,25 @@ export class LocalidadesService {
     const updates: Record<string, any> = {};
 
     if (payload.nome !== undefined) {
-      if (!payload.nome.trim()) throw Object.assign(new Error('Nome é obrigatório.'), { status: 400 });
-      updates.nome = payload.nome.trim();
+      // nome: null quebrava em .trim() (erro 500)
+      const nome = typeof payload.nome === 'string' ? payload.nome.trim() : '';
+      if (!nome) throw Object.assign(new Error('Nome é obrigatório.'), { status: 400, field: 'nome' });
+      updates.nome = nome;
     }
-    if (payload.tipo_localidade !== undefined) updates.tipo_localidade = payload.tipo_localidade;
+    if (payload.tipo_localidade !== undefined) {
+      // Mesma regra do cadastro (antes, tipo inválido na edição caía em erro do banco: 500)
+      if (!VALID_TIPOS.includes(payload.tipo_localidade as any)) {
+        throw Object.assign(new Error('Tipo de localidade inválido.'), { status: 400, field: 'tipo_localidade' });
+      }
+      updates.tipo_localidade = payload.tipo_localidade;
+    }
     if (payload.codigo_localidade !== undefined) {
       const code = payload.codigo_localidade?.trim() || null;
       if (code) {
         const dup = await db('localidades')
           .where({ business_unit_id: buId, cliente_id: existing.cliente_id, codigo_localidade: code })
           .whereNull('deleted_at').whereNot({ id }).first();
-        if (dup) throw Object.assign(new Error('Código de localidade já existe para este cliente.'), { status: 409 });
+        if (dup) throw Object.assign(new Error('Código de localidade já existe para este cliente.'), { status: 409, field: 'codigo_localidade' });
       }
       updates.codigo_localidade = code;
     }
@@ -258,13 +267,13 @@ export class LocalidadesService {
     if (payload.responsavel_email !== undefined) updates.responsavel_email  = payload.responsavel_email?.trim() || null;
     if (payload.responsavel_telefone !== undefined) updates.responsavel_telefone = payload.responsavel_telefone?.replace(/\D/g, '') || null;
     if (payload.status          !== undefined) {
-      if (!VALID_STATUS.includes(payload.status as any)) throw Object.assign(new Error('Status inválido.'), { status: 400 });
+      if (!VALID_STATUS.includes(payload.status as any)) throw Object.assign(new Error('Status inválido.'), { status: 400, field: 'status' });
       updates.status = payload.status;
     }
 
     if (Object.keys(updates).length === 0) return;
 
-    await db('localidades').where({ id }).update(updates);
+    await versionedUpdate(db, 'localidades', { id }, (payload as any).version, updates);
 
     await AuditService.log({
       actorUserId: actorId, businessUnitId: buId, action: 'edicao_localidade', entity: 'localidades',

@@ -1,120 +1,48 @@
-# Seguranca Operacional
+# Segurança operacional (backend .NET)
 
-## Objetivo
+> Reescrito na **B15 parte 2** (ADR-043): as proteções que ficavam no `app.ts`/`httpSecurity.ts` do backend Node (desligado) estão no .NET com o
+> mesmo comportamento, salvo o anotado.
 
-Este lote endurece a superficie HTTP da aplicacao, padroniza erros operacionais e melhora a rastreabilidade de suporte sem expor segredos ou stack traces em producao.
+## Onde está
 
-## Backend HTTP
+| Proteção | .NET |
+|---|---|
+| `x-request-id` / `x-correlation-id` (gera ou reaproveita; voltam nos cabeçalhos e no `metadata` do envelope) | `Shared/Techub.Core.Api/Http/RequestContextMiddleware.cs` |
+| Cabeçalhos defensivos e exigência de `application/json` em POST/PUT/PATCH (multipart só nas rotas de upload) | `Shared/Techub.Core.Api/Http/HttpSecurityMiddleware.cs` |
+| Limite de requisições (geral em `/api/v1`, menos o health; estrito nas rotas públicas de autenticação) | `Shared/Techub.Core.Api/Http/RateLimiting.cs` (`RATE_LIMIT_*`, `AUTH_RATE_LIMIT_*`) |
+| IP real atrás de proxy | `Shared/Techub.Core.Api/Http/TrustProxy.cs` (`TRUST_PROXY`) |
+| Erro sem detalhe técnico para o cliente | `Shared/Techub.Core.Api/Errors/ApiExceptionHandler.cs` (500 `INTERNAL_ERROR`) |
+| CORS por ambiente e limite do corpo | `src/Techub.BaseInstalada.Api/Hosting/ApiHostingExtensions.cs` (`CORS_ORIGINS`, `MAX_JSON_PAYLOAD_MB`) |
+| Destino dos webhooks (SSRF) | `src/Techub.BaseInstalada.Application/Webhooks/WebhookTargetGuard.cs` (`WEBHOOK_ALLOW_PRIVATE_TARGETS`, `WEBHOOK_ALLOWED_TARGET_NETWORKS`) |
 
-As protecoes ficam centralizadas em `backend/src/app.ts` e `backend/src/api/middlewares/httpSecurity.ts`.
+## Cabeçalhos aplicados
 
-- `requestContextMiddleware` gera ou reaproveita `x-request-id` e `x-correlation-id`.
-- `securityHeadersMiddleware` aplica headers defensivos em todas as respostas.
-- `createCorsMiddleware` valida origin por ambiente.
-- `express.json({ limit })` aplica limite global de payload.
-- `contentTypeGuard` exige `application/json` em `POST`, `PUT` e `PATCH`, com excecao das rotas multipart explicitamente permitidas.
-- `rateLimitMiddleware` protege rotas `/api/v1/*`, exceto `/api/v1/health`.
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-DNS-Prefetch-Control: off`,
+`Permissions-Policy: camera=(), geolocation=(), microphone=()`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`,
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'`.
 
-## Headers aplicados
+## CORS
 
-- `X-Content-Type-Options: nosniff`
-- `X-Frame-Options: DENY`
-- `Referrer-Policy: no-referrer`
-- `X-DNS-Prefetch-Control: off`
-- `Permissions-Policy: camera=(), geolocation=(), microphone=()`
-- `Cross-Origin-Resource-Policy: same-origin`
-- `Cross-Origin-Opener-Policy: same-origin`
-- `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'`
+Em produção e homologação, as origens vêm de `CORS_ORIGINS`; em desenvolvimento e teste, `localhost`/`127.0.0.1` são aceitos. **Diferença:** origem
+não aceita não recebe os cabeçalhos CORS (o navegador bloqueia), em vez do 403 `CORS_ORIGIN_DENIED` do Node.
 
-## CORS por ambiente
+## Erros
 
-- Em producao e homologacao, as origins validas devem vir de `CORS_ORIGINS`.
-- Em ambiente de desenvolvimento e teste, `localhost` e `127.0.0.1` continuam aceitos para nao travar a rotina local.
-- Origins negadas retornam `403` com codigo `CORS_ORIGIN_DENIED`.
+Envelope `{ success: false, error: { code, message, details }, message, metadata: { requestId, correlationId } }`. Códigos: `INVALID_JSON`,
+`PAYLOAD_TOO_LARGE` (413), `UNSUPPORTED_MEDIA_TYPE`, `RATE_LIMIT_EXCEEDED` (429, com `Retry-After`), `ROUTE_NOT_FOUND` (404 "Rota não encontrada."),
+`INTERNAL_ERROR`. O cliente nunca recebe stack trace; o log do servidor leva o `requestId`/`correlationId`.
 
-## Limites operacionais
+## Health
 
-- Limite global de JSON: `MAX_JSON_PAYLOAD_MB` (padrao `5`).
-- Rate limit global: `RATE_LIMIT_ENABLED`, `RATE_LIMIT_MAX` e `RATE_LIMIT_WINDOW_MS`.
-- Quando o limite de payload e excedido, a API responde `413` com codigo `PAYLOAD_TOO_LARGE`.
-- Quando o rate limit e excedido, a API responde `429` com codigo `RATE_LIMIT_EXCEEDED` e header `Retry-After`.
+`GET /api/health` e `GET /api/v1/health` → `{ status: "ok", environment }`, fora do limite de requisições. A conferência completa de um ambiente no ar
+é o teste de fumaça ([smoke-homologacao.md](smoke-homologacao.md)).
 
-## Formato padrao de erro
+## Segredos
 
-Todas as respostas de erro padronizadas retornam:
-
-```json
-{
-  "success": false,
-  "error": {
-    "code": "UNSUPPORTED_MEDIA_TYPE",
-    "message": "Content-Type invalido. Utilize application/json nesta operacao.",
-    "details": []
-  },
-  "message": "Content-Type invalido. Utilize application/json nesta operacao.",
-  "metadata": {
-    "requestId": "req_...",
-    "correlationId": "corr_..."
-  }
-}
-```
-
-Codigos mais relevantes deste lote:
-
-- `INVALID_JSON`
-- `PAYLOAD_TOO_LARGE`
-- `UNSUPPORTED_MEDIA_TYPE`
-- `RATE_LIMIT_EXCEEDED`
-- `CORS_ORIGIN_DENIED`
-- `ROUTE_NOT_FOUND`
-- `INTERNAL_ERROR`
-
-## Erros internos
-
-- O cliente nao recebe stack trace.
-- Erros de banco e infraestrutura sao sanitizados antes de sair na resposta.
-- O log tecnico continua no servidor com `requestId` e `correlationId`.
-- Em `development` e `test`, o log pode incluir stack para diagnostico local.
-
-## Health checks
-
-As rotas de health ficam em:
-
-- `GET /api/health`
-- `GET /api/v1/health`
-
-Elas retornam `metadata.requestId` e `metadata.correlationId`, mas ficam fora do rate limit.
-
-## Startup summary (P4)
-
-Ao iniciar, o backend exibe um resumo de configuracao no console sem expor segredos:
-
-```
-╔══════════════════════════════════════════════════════╗
-║   Gestão de Base Instalada — Backend                 ║
-╠══════════════════════════════════════════════════════╣
-║  Porta:        3000                                  ║
-║  Ambiente:     homologation                          ║
-║  DB Host:      10.10.10.166:3306/base_instalada_auth ║
-║  SMTP:         smtp.empresa.com                      ║
-║  LDAP/AD:      ldap://ad.empresa.com                 ║
-║  Webhook Wkr:  habilitado                            ║
-║  Rate Limit:   300 req/min                           ║
-║  Retenção:     desabilitada                          ║
-╚══════════════════════════════════════════════════════╝
-```
-
-O que e exibido: porta, ambiente, host do DB (sem senha), host SMTP (sem senha), URL LDAP (sem credenciais), status do worker, rate limit, status da retencao.
-
-O que **nunca** e exibido: `JWT_SECRET`, senha do DB, `SMTP_PASSWORD`, `LDAP_BIND_PASSWORD`, `WEBHOOK_ENCRYPTION_KEY`, tokens ou API keys de qualquer natureza.
-
-## Seguranca de backup e restore (P4)
-
-Os scripts `db:backup` e `db:restore` garantem que a senha do banco nao e exposta:
-
-- A senha nao e passada como argumento CLI (nao aparece em `ps aux` ou logs de processo)
-- E injetada como variavel de ambiente `MYSQL_PWD` no processo filho de `mysqldump`/`mysql`
-- O diretorio `backups/` e os arquivos `*.sql`, `*.dump`, `*.backup` estao no `.gitignore`
-- A restauracao requer confirmacao explicita `--confirm CONFIRMAR_RESTORE` antes de qualquer alteracao no banco
-
-Consulte [backup-restore.md](backup-restore.md) para documentacao completa.
+- Nenhum segredo em `appsettings.json` nem no repositório. Desenvolvimento: user-secrets; homologação/produção: variáveis de ambiente ou cofre
+  ([configuracao-env.md](configuracao-env.md)).
+- O .NET não imprime o "resumo de subida" do Node; `npm run config:conferir` mostra **só os nomes** das chaves definidas.
+- Os scripts de migração da configuração, de carga (`DataLoad`) e de fumaça (`Smoke`) nunca escrevem valores; conexões e senhas só por variável de
+  ambiente.
+- As senhas de SMTP e da conta de consulta do AD gravadas pela tela ficam em texto puro em `system_configs` (ADR-023): proteja o acesso ao banco e
+  aos backups ([backup-restore.md](backup-restore.md)).

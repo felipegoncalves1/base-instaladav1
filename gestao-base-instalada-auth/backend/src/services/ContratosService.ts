@@ -3,6 +3,7 @@ import { AuditService } from './AuditService';
 import { computeFieldChanges } from '../utils/domainEventDiff';
 import { EntitySnapshotService } from './EntitySnapshotService';
 import type { OperationalScope } from './OperationalScopeService';
+import { versionedUpdate } from '../utils/concurrency';
 
 export interface ListContratosParams {
   page?: number;
@@ -133,11 +134,11 @@ export class ContratosService {
     ua?: string
   ): Promise<{ id: number }> {
     if (!payload.projeto_id) {
-      throw Object.assign(new Error('Projeto é obrigatório.'), { status: 400 });
+      throw Object.assign(new Error('Projeto é obrigatório.'), { status: 400, field: 'projeto_id' });
     }
 
     const numero = (payload.numero_contrato || '').trim();
-    if (!numero) throw Object.assign(new Error('Número do contrato é obrigatório.'), { status: 400 });
+    if (!numero) throw Object.assign(new Error('Número do contrato é obrigatório.'), { status: 400, field: 'numero_contrato' });
 
     const tipo = (payload.tipo || '').trim().toUpperCase();
     if (!tipo || !VALID_TIPOS.includes(tipo)) {
@@ -201,14 +202,14 @@ export class ContratosService {
     const targetProjetoId = payload.projeto_id !== undefined ? Number(payload.projeto_id) : Number(row.projeto_id);
 
     if (payload.projeto_id !== undefined) {
-      if (!payload.projeto_id) throw Object.assign(new Error('Projeto é obrigatório.'), { status: 400 });
+      if (!payload.projeto_id) throw Object.assign(new Error('Projeto é obrigatório.'), { status: 400, field: 'projeto_id' });
       await this.validateProjeto(targetProjetoId, businessUnitId, scope);
       updates.projeto_id = targetProjetoId;
     }
 
     if (payload.numero_contrato !== undefined) {
       const numero = (payload.numero_contrato || '').trim();
-      if (!numero) throw Object.assign(new Error('Número do contrato é obrigatório.'), { status: 400 });
+      if (!numero) throw Object.assign(new Error('Número do contrato é obrigatório.'), { status: 400, field: 'numero_contrato' });
       if (numero !== row.numero_contrato || targetProjetoId !== Number(row.projeto_id)) {
         await this.validateUniqueNumeroContrato(businessUnitId, targetProjetoId, numero, id);
       }
@@ -248,7 +249,7 @@ export class ContratosService {
 
     if (Object.keys(updates).length === 0) return;
 
-    await db('contratos').where({ id }).update(updates);
+    await versionedUpdate(db, 'contratos', { id }, (payload as any).version, updates);
 
     await AuditService.log({
       actorUserId:    actorId,
@@ -324,11 +325,11 @@ export class ContratosService {
       .first();
 
     if (!projeto) {
-      throw Object.assign(new Error('Projeto não encontrado ou não pertence à Business Unit ativa.'), { status: 400 });
+      throw Object.assign(new Error('Projeto não encontrado ou não pertence à Business Unit ativa.'), { status: 400, field: 'projeto_id' });
     }
 
     if (projeto.status !== 'ATIVO') {
-      throw Object.assign(new Error('O projeto informado não está ativo.'), { status: 400 });
+      throw Object.assign(new Error('O projeto informado não está ativo.'), { status: 400, field: 'projeto_id' });
     }
 
     if (scope.accessMode === 'PROJECT_RESTRICTED' && !scope.allowedProjectIds.includes(projetoId)) {
@@ -347,12 +348,12 @@ export class ContratosService {
       .whereNull('deleted_at');
     if (excludeId) query.whereNot({ id: excludeId });
     const dup = await query.first();
-    if (dup) throw Object.assign(new Error('Número do contrato já cadastrado neste projeto.'), { status: 400 });
+    if (dup) throw Object.assign(new Error('Número do contrato já cadastrado neste projeto.'), { status: 400, field: 'numero_contrato' });
   }
 
   private static validateDatas(dataInicio?: string | null, dataFim?: string | null): void {
     if (dataInicio && dataFim && dataFim < dataInicio) {
-      throw Object.assign(new Error('Data de fim deve ser maior ou igual à data de início.'), { status: 400 });
+      throw Object.assign(new Error('Data de fim deve ser maior ou igual à data de início.'), { status: 400, field: 'data_fim' });
     }
   }
 

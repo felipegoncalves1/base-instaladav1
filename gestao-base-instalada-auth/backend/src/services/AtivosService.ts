@@ -2,6 +2,7 @@ import db from '../config/db';
 import { AuditService } from './AuditService';
 import { computeFieldChanges } from '../utils/domainEventDiff';
 import { EntitySnapshotService } from './EntitySnapshotService';
+import { versionedUpdate } from '../utils/concurrency';
 
 export interface ListAtivosParams {
   page?: number;
@@ -154,8 +155,8 @@ export class AtivosService {
     ua?: string
   ): Promise<{ id: number }> {
     const descricao = (payload.descricao || '').trim();
-    if (!descricao) throw Object.assign(new Error('Descrição é obrigatória.'), { status: 400 });
-    if (!payload.modelo_id) throw Object.assign(new Error('Modelo é obrigatório.'), { status: 400 });
+    if (!descricao) throw Object.assign(new Error('Descrição é obrigatória.'), { status: 400, field: 'descricao' });
+    if (!payload.modelo_id) throw Object.assign(new Error('Modelo é obrigatório.'), { status: 400, field: 'modelo_id' });
 
     // Derive fabricante/tipo/tecnologia from model (source of truth)
     const modelo = await this.resolveModelo(payload.modelo_id, businessUnitId);
@@ -167,7 +168,7 @@ export class AtivosService {
         .where({ business_unit_id: businessUnitId, numero_serie: payload.numero_serie })
         .whereNull('deleted_at')
         .first();
-      if (dup) throw Object.assign(new Error('Número de série já cadastrado nesta Business Unit.'), { status: 400 });
+      if (dup) throw Object.assign(new Error('Número de série já cadastrado nesta Business Unit.'), { status: 400, field: 'numero_serie' });
     }
 
     if (payload.patrimonio) {
@@ -175,7 +176,7 @@ export class AtivosService {
         .where({ business_unit_id: businessUnitId, patrimonio: payload.patrimonio })
         .whereNull('deleted_at')
         .first();
-      if (dup) throw Object.assign(new Error('Patrimônio já cadastrado nesta Business Unit.'), { status: 400 });
+      if (dup) throw Object.assign(new Error('Patrimônio já cadastrado nesta Business Unit.'), { status: 400, field: 'patrimonio' });
     }
 
     const [id] = await db('ativos').insert({
@@ -235,7 +236,7 @@ export class AtivosService {
 
     if (payload.descricao !== undefined) {
       const trimmed = (payload.descricao || '').trim();
-      if (!trimmed) throw Object.assign(new Error('Descrição é obrigatória.'), { status: 400 });
+      if (!trimmed) throw Object.assign(new Error('Descrição é obrigatória.'), { status: 400, field: 'descricao' });
       updates.descricao = trimmed;
     }
 
@@ -251,7 +252,7 @@ export class AtivosService {
           .whereNull('deleted_at')
           .whereNot({ id })
           .first();
-        if (dup) throw Object.assign(new Error('Número de série já cadastrado nesta Business Unit.'), { status: 400 });
+        if (dup) throw Object.assign(new Error('Número de série já cadastrado nesta Business Unit.'), { status: 400, field: 'numero_serie' });
       }
       updates.numero_serie = ns;
     }
@@ -268,7 +269,7 @@ export class AtivosService {
           .whereNull('deleted_at')
           .whereNot({ id })
           .first();
-        if (dup) throw Object.assign(new Error('Patrimônio já cadastrado nesta Business Unit.'), { status: 400 });
+        if (dup) throw Object.assign(new Error('Patrimônio já cadastrado nesta Business Unit.'), { status: 400, field: 'patrimonio' });
       }
       updates.patrimonio = pat;
     }
@@ -290,7 +291,7 @@ export class AtivosService {
 
     if (Object.keys(updates).length === 0) return;
 
-    await db('ativos').where({ id }).update(updates);
+    await versionedUpdate(db, 'ativos', { id }, (payload as any).version, updates);
 
     const { DomainEventService } = await import('./DomainEventService');
     const snapshot = await EntitySnapshotService.getAtivoSnapshot(id, undefined, { includeCicloAtual: true });
@@ -449,7 +450,7 @@ export class AtivosService {
       .first();
     if (cycle) {
       throw Object.assign(
-        new Error('Este ativo possui um ciclo ativo na base instalada e não pode ser inativado.'),
+        new Error('Este ativo possui um ciclo ativo na base instalada e não pode ser excluído. Encerre o ciclo antes.'),
         { status: 409 }
       );
     }

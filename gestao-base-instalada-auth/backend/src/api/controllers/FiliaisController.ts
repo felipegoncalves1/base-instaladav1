@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { FiliaisService } from '../../services/FiliaisService';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 
 export class FiliaisController {
@@ -22,7 +22,7 @@ export class FiliaisController {
 
       sendSuccess(res, result, 'Filiais listadas com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar filiais.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar filiais.');
     }
   }
 
@@ -32,7 +32,7 @@ export class FiliaisController {
       const filial = await FiliaisService.getById(Number(req.params.id), buId);
       sendSuccess(res, filial, 'Filial carregada.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar filial.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao carregar filial.');
     }
   }
 
@@ -43,7 +43,7 @@ export class FiliaisController {
       const result  = await FiliaisService.create(buId, actorId, req.body);
       sendSuccess(res, result, 'Filial criada com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao criar filial.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao criar filial.');
     }
   }
 
@@ -54,7 +54,7 @@ export class FiliaisController {
       const result  = await FiliaisService.update(Number(req.params.id), buId, actorId, req.body);
       sendSuccess(res, result, 'Filial atualizada com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar filial.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao atualizar filial.');
     }
   }
 
@@ -65,7 +65,7 @@ export class FiliaisController {
       await FiliaisService.remove(Number(req.params.id), buId, actorId);
       sendSuccess(res, null, 'Filial removida com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao remover filial.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao remover filial.');
     }
   }
 }

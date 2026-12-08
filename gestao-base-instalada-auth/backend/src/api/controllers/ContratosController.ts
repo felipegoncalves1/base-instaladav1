@@ -1,7 +1,9 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { ContratosService } from '../../services/ContratosService';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
+import db from '../../config/db';
+import { attachVersion } from '../../utils/concurrency';
 
 export class ContratosController {
   static async listContratos(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -25,7 +27,7 @@ export class ContratosController {
 
       sendSuccess(res, result, 'Contratos listados com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar contratos.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar contratos.');
     }
   }
 
@@ -36,9 +38,10 @@ export class ContratosController {
       const id = Number(req.params.id);
 
       const row = await ContratosService.getContratoById(id, buId, scope);
+      await attachVersion(db, 'contratos', row as any); // versão para o conflito de edição
       sendSuccess(res, row, 'Contrato encontrado.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao buscar contrato.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao buscar contrato.');
     }
   }
 
@@ -51,7 +54,7 @@ export class ContratosController {
       const result = await ContratosService.createContrato(buId, req.body, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, result, 'Contrato criado com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao criar contrato.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao criar contrato.');
     }
   }
 
@@ -65,7 +68,7 @@ export class ContratosController {
       await ContratosService.updateContrato(id, buId, req.body, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Contrato atualizado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar contrato.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao atualizar contrato.');
     }
   }
 
@@ -79,7 +82,7 @@ export class ContratosController {
       await ContratosService.deleteContrato(id, buId, scope, actorId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Contrato cancelado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao cancelar contrato.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao cancelar contrato.');
     }
   }
 }

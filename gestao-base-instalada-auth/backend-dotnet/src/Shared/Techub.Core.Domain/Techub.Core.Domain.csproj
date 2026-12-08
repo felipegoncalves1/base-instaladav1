@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Núcleo de domínio comum às aplicações Techub (empacotável como NuGet interno). Sem dependências externas. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Techub.Core.Domain</PackageId>
+    <Description>Blocos de domínio comuns das aplicações Techub: entidade, datas de auditoria, exclusão lógica, escopo por Business Unit, exceções de domínio, ValueObject e CNPJ (numérico e alfanumérico).</Description>
+  </PropertyGroup>
+
+</Project>

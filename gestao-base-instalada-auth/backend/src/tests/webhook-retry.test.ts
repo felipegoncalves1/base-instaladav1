@@ -4,7 +4,12 @@ describe('WebhookRetryService', () => {
   describe('isSuccess', () => {
     it('202 is success', () => expect(WebhookRetryService.isSuccess(202)).toBe(true));
     it('409 is success (idempotent)', () => expect(WebhookRetryService.isSuccess(409)).toBe(true));
-    it('200 is not success (webhook expects 202)', () => expect(WebhookRetryService.isSuccess(200)).toBe(false));
+    it('200 is success (any 2xx — etapa 9b, item 5)', () => expect(WebhookRetryService.isSuccess(200)).toBe(true));
+    it('204 and 299 are success; 300 is not', () => {
+      expect(WebhookRetryService.isSuccess(204)).toBe(true);
+      expect(WebhookRetryService.isSuccess(299)).toBe(true);
+      expect(WebhookRetryService.isSuccess(300)).toBe(false);
+    });
     it('null is not success', () => expect(WebhookRetryService.isSuccess(null)).toBe(false));
   });
 

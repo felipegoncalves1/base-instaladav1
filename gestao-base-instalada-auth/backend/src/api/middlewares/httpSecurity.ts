@@ -117,13 +117,84 @@ export function contentTypeGuard(req: Request, res: Response, next: NextFunction
   );
 }
 
+/**
+ * Rotas públicas de autenticação, com limite mais estrito (AUTH_RATE_LIMIT_MAX por
+ * AUTH_RATE_LIMIT_WINDOW_MS, por IP e por rota): login, renovação de sessão, cadastro,
+ * esqueci/redefinir senha, check-ad, troca obrigatória de senha e as rotas públicas do link
+ * de aprovação. Antes só /api/v1 tinha limite e estas ficavam livres (força bruta de senha,
+ * de token e varredura do AD). O token do link não entra na chave: um token novo por
+ * tentativa não abre um balde novo.
+ */
+const PUBLIC_AUTH_ROUTES: Array<{ pattern: RegExp; key: string }> = [
+  { pattern: /^\/api\/auth\/login$/, key: 'auth-login' },
+  { pattern: /^\/api\/auth\/login\/change-password$/, key: 'auth-login-change-password' },
+  // A renovação de sessão (/auth/refresh) NÃO entra: o refresh token é aleatório e longo
+  // (força bruta inviável) e, atrás de NAT/proxy, todos os usuários dividem o mesmo IP —
+  // 20/min derrubaria as sessões. /api/v1/auth/refresh segue no limite geral de /api/v1.
+  { pattern: /^\/api\/auth\/register$/, key: 'auth-register' },
+  { pattern: /^\/api\/auth\/forgot-password$/, key: 'auth-forgot-password' },
+  { pattern: /^\/api\/auth\/reset-password$/, key: 'auth-reset-password' },
+  { pattern: /^\/api\/auth\/check-ad$/, key: 'auth-check-ad' },
+  { pattern: /^\/api\/approval\/validate\/[^/]+$/, key: 'approval-validate' },
+  { pattern: /^\/api\/approval\/approve\/[^/]+$/, key: 'approval-approve' },
+  { pattern: /^\/api\/approval\/reject\/[^/]+$/, key: 'approval-reject' },
+];
+
+/**
+ * Chave do limite estrito para a rota pública de autenticação, ou null se a rota não é uma
+ * delas. Como o roteamento do Express, ignora maiúsculas e barras no fim do caminho.
+ */
+export function publicAuthRateLimitKey(path: string): string | null {
+  const normalized = String(path || '').toLowerCase().replace(/\/+$/, '');
+  const route = PUBLIC_AUTH_ROUTES.find((item) => item.pattern.test(normalized));
+  return route ? route.key : null;
+}
+
+/**
+ * Rota do limite geral de /api/v1 (chave do balde), ou null se o caminho fica fora dele
+ * (fora de /api/v1 ou o health). Como o roteamento do Express, ignora maiúsculas e barras
+ * no fim; segmentos numéricos viram ":id" — `/api/v1/ativos/123` e `/api/v1/ativos/124`
+ * contam no mesmo balde. Antes a chave era o caminho cru: cada id abria um balde novo
+ * (varredura de ids sem limite) e `/API/V1/...` passava livre.
+ */
+export function generalRateLimitRoute(path: string): string | null {
+  const normalized = String(path || '')
+    .toLowerCase()
+    .replace(/\/+$/, '')
+    .split('/')
+    .map((segment) => (/^\d+$/.test(segment) ? ':id' : segment))
+    .join('/');
+  if (!normalized.startsWith('/api/v1') || normalized === '/api/v1/health') return null;
+  return normalized;
+}
+
+/** Conta a requisição no balde da chave; devolve os segundos até liberar se o limite estourou. */
+function consumeRateLimit(key: string, max: number, windowMs: number, now: number): number | null {
+  const current = rateLimitStore.get(key);
+
+  if (!current || current.resetAt <= now) {
+    rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+    return null;
+  }
+
+  if (current.count >= max) {
+    return Math.max(Math.ceil((current.resetAt - now) / 1000), 1);
+  }
+
+  current.count += 1;
+  rateLimitStore.set(key, current);
+  return null;
+}
+
 export function rateLimitMiddleware(req: Request, res: Response, next: NextFunction): void {
   if (!env.http.rateLimitEnabled) {
     next();
     return;
   }
 
-  if (!req.path.startsWith('/api/v1') || req.path === '/api/v1/health') {
+  const authKey = publicAuthRateLimitKey(req.path);
+  const generalRoute = authKey ? null : generalRateLimitRoute(req.path);
+  if (!authKey && !generalRoute) {
     next();
     return;
   }
@@ -132,39 +203,28 @@ export function rateLimitMiddleware(req: Request, res: Response, next: NextFunct
   pruneRateLimitStore(now);
 
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const key = `${ip}:${req.path}`;
-  const current = rateLimitStore.get(key);
+  const retryAfterSeconds = authKey
+    ? consumeRateLimit(`auth:${ip}:${authKey}`, env.http.authRateLimitMax, env.http.authRateLimitWindowMs, now)
+    : consumeRateLimit(`${ip}:${generalRoute}`, env.http.rateLimitMax, env.http.rateLimitWindowMs, now);
 
-  if (!current || current.resetAt <= now) {
-    rateLimitStore.set(key, {
-      count: 1,
-      resetAt: now + env.http.rateLimitWindowMs,
-    });
+  if (retryAfterSeconds === null) {
     next();
     return;
   }
 
-  if (current.count >= env.http.rateLimitMax) {
-    const retryAfterSeconds = Math.max(Math.ceil((current.resetAt - now) / 1000), 1);
-    res.setHeader('Retry-After', String(retryAfterSeconds));
-    console.warn('[Security] rate_limit_exceeded', {
-      ip,
-      path: req.path,
-      method: req.method,
-      requestId: res.locals.requestContext?.requestId,
-      correlationId: res.locals.requestContext?.correlationId,
-    });
-    sendError(
-      res,
-      'Limite de requisições excedido. Tente novamente em instantes.',
-      [],
-      429,
-      'RATE_LIMIT_EXCEEDED',
-    );
-    return;
-  }
-
-  current.count += 1;
-  rateLimitStore.set(key, current);
-  next();
+  res.setHeader('Retry-After', String(retryAfterSeconds));
+  console.warn('[Security] rate_limit_exceeded', {
+    ip,
+    path: authKey ?? generalRoute ?? req.path,
+    method: req.method,
+    requestId: res.locals.requestContext?.requestId,
+    correlationId: res.locals.requestContext?.correlationId,
+  });
+  sendError(
+    res,
+    'Limite de requisições excedido. Tente novamente em instantes.',
+    [],
+    429,
+    'RATE_LIMIT_EXCEEDED',
+  );
 }

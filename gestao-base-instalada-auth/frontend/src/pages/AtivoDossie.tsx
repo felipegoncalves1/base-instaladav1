@@ -1,8 +1,28 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, RefreshCw, Monitor, History, Users, FolderOpen, FileText, MapPin, Activity, BookOpen } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Activity, BookOpen, FileText, FolderOpen, History, Lock, MapPin, Monitor, RefreshCw, Users } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import api from '../services/api';
+import { ativosService } from '../services/ativosService';
+import { HistoryTimeline } from '../components/HistoryTimeline';
+import { HISTORY_FIELD_LABELS, historyFormatter } from '../components/historyLabels';
+import {
+  Badge,
+  Button,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  NotFoundState,
+  PageHeader,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '../components/ui';
+import { SkeletonKpiGrid } from '../components/ui/SkeletonKpiGrid';
+import { formatDate, formatDateTime, pluralize } from '../utils/format';
+import { lojaTexto } from '../utils/clientes';
+import { enumLabel, motivoMonitoramentoLabel, ORIGEM_LABELS, simNaoLabel } from '../utils/enumLabels';
 
 // ─── Permission helpers ───────────────────────────────────────────────────────
 function useCanModule(mod: string) {
@@ -21,27 +41,33 @@ interface AtivoDossieData {
     tipo_ativo_nome: string | null; tipo_ativo_codigo_terceiros: string | null;
   };
   summary: {
-    totalCiclos: number; hasCicloAtual: boolean; clienteAtual: string | null;
-    projetoAtual: string | null; contratoAtual: string | null; localidadeAtual: string | null;
-    ultimaMovimentacao: string | null; statusOperacionalAtual: string | null;
+    totalCiclos: number; ciclosAtivos?: number; hasCicloAtual: boolean; clienteAtual: string | null;
+    projetoAtual: string | null; contratoAtual: string | null;
+    /** AJ-BI-01 (bloco B08): a loja (Cliente) do ciclo atual, no lugar da Localidade. */
+    lojaAtual: string | null;
+    ultimaMovimentacao: string | null;
+    /** Status do ciclo atual (nome histórico do campo na API). */
+    statusOperacionalAtual: string | null;
   };
   cicloAtual: CicloRow | null;
   historicoCiclos: CicloRow[];
-  relacionamentos: { clientes: any[]; projetos: any[]; contratos: any[]; localidades: any[] };
+  relacionamentos: { clientes: any[]; projetos: any[]; contratos: any[]; lojas: LojaRef[] };
   eventos: EventoRow[];
   auditoria: AuditoriaRow[];
 }
 
 interface CicloRow {
   id: number; ciclo_codigo: string | null; status: string; situacao: string;
-  data_inicio: string | null; data_fim: string | null; monitoramento: string | null;
+  data_inicio: string | null; data_fim: string | null;
+  monitoramento: string | number | boolean | null;
+  motivo_monitoramento?: string | null; status_operacional?: string | null;
   valor_amortizacao: number | null; saldo_residual: number | null;
   parcela_total: number | null; parcela_atual: number | null;
   cliente_id: number | null; cliente_nome: string | null;
   projeto_id: number | null; codigo_projeto: string | null; nome_projeto: string | null;
   contrato_id: number | null; numero_contrato: string | null;
-  localidade_id: number | null; localidade_nome: string | null;
-  localidade_cidade: string | null; localidade_estado: string | null;
+  cliente_codigo_terceiros: string | null; cliente_nome_fantasia: string | null;
+  cliente_cidade: string | null; cliente_uf: string | null;
   ciclo_created_at: string;
   // fiscal
   nf_saida: string | null; nf_saida_serie: string | null;
@@ -61,336 +87,268 @@ interface AuditoriaRow {
   record_id: number | null; result: string; created_at: string;
 }
 
-// ─── Formatters ───────────────────────────────────────────────────────────────
-function fmtDate(iso: string | null | undefined) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('pt-BR');
+type TabKey = 'overview' | 'ciclos' | 'relacionamentos' | 'eventos' | 'alteracoes' | 'auditoria';
+
+// ─── Rótulos de exibição ──────────────────────────────────────────────────────
+const ENTIDADE_LABELS = { ATIVO: 'Ativo', CICLO: 'Ciclo', CONTRATO: 'Contrato', PROJETO: 'Projeto', CLIENTE: 'Cliente', LOCALIDADE: 'Localidade' };
+const AUTOR_LABELS = { USER: 'Usuário', SYSTEM: 'Sistema', INTEGRATION: 'Integração', WORKER: 'Processamento automático' };
+
+/** Monitoramento chega como 'SIM'/'NAO' ou booleano (0/1). */
+function monitoramentoLabel(v: CicloRow['monitoramento']): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (v === true || v === 1 || v === '1') return 'Sim';
+  if (v === false || v === 0 || v === '0') return 'Não';
+  return simNaoLabel(String(v));
 }
 
-function fmtDt(iso: string | null | undefined) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+/** Motivo: código do enum (D-14) ou texto livre legado (exibido como veio). */
+function motivoLabel(v: string | null | undefined): string | null {
+  if (!v) return null;
+  return /^[A-Z_]+$/.test(v) ? motivoMonitoramentoLabel(v) : v;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  ATIVO: 'Ativo', INATIVO: 'Inativo', ESTOQUE: 'Estoque', MANUTENCAO: 'Manutenção',
-  DESCARTADO: 'Descartado',
-};
+function autorLabel(userId: number | null, actorType?: string | null): string {
+  if (userId) return `Usuário #${userId}`;
+  return actorType ? enumLabel(AUTOR_LABELS, actorType) : '—';
+}
 
-const STATUS_CICLO_LABEL: Record<string, string> = {
-  PENDENTE: 'Pendente', EM_IMPLANTACAO: 'Em Implantação', ATIVO: 'Ativo',
-  EM_PROCESSO_DEVOLUCAO: 'Em Devolução', DEVOLVIDO: 'Devolvido',
-  ENCERRADO: 'Encerrado', CANCELADO: 'Cancelado',
-};
-
-const STATUS_CICLO_COLOR: Record<string, string> = {
-  PENDENTE: 'bg-yellow-100 text-yellow-800',
-  EM_IMPLANTACAO: 'bg-blue-100 text-blue-800',
-  ATIVO: 'bg-green-100 text-green-800',
-  EM_PROCESSO_DEVOLUCAO: 'bg-orange-100 text-orange-800',
-  DEVOLVIDO: 'bg-gray-100 text-gray-700',
-  ENCERRADO: 'bg-gray-100 text-gray-600',
-  CANCELADO: 'bg-red-100 text-red-700',
-};
+/** Loja do dossiê (AJ-BI-01): Código de Terceiros, Nome Fantasia, cidade e UF. */
+interface LojaRef { id: number; codigo_terceiros: string | null; nome_fantasia: string | null; cidade: string | null; uf: string | null }
 
 // ─── Component ────────────────────────────────────────────────────────────────
 export const AtivoDossie: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const { activeBU } = useAuth();
 
   const canAtivos        = useCanModule('ativos');
   const canBaseInstalada = useCanModule('base_instalada');
   const canAccess = canAtivos && canBaseInstalada;
 
-  const [data, setData]       = useState<AtivoDossieData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState<string | null>(null);
-  const [tab, setTab]         = useState<'overview' | 'ciclos' | 'relacionamentos' | 'eventos' | 'auditoria'>('overview');
+  const [data, setData]         = useState<AtivoDossieData | null>(null);
+  const [loading, setLoading]   = useState(false);
+  const [error, setError]       = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [tab, setTab]           = useState<TabKey>('overview');
+  const requestRef = useRef(0);
 
   const buId = activeBU?.business_unit_id;
 
-  async function load() {
+  const load = useCallback(async () => {
     if (!buId || !canAccess || !id) return;
-    setLoading(true); setError(null);
+    const requestId = ++requestRef.current;
+    setLoading(true); setError(null); setNotFound(false);
     try {
-      const res = await api.get(`/v1/ativos/${id}/dossie`);
-      setData(res.data.data);
+      const res = await ativosService.getDossie(id);
+      if (requestId === requestRef.current) setData(res.data.data);
     } catch (err: any) {
-      setError(err?.response?.data?.error ?? 'Erro ao carregar dossiê do ativo.');
+      if (requestId !== requestRef.current) return;
+      if (err?.response?.status === 404) setNotFound(true);
+      setError(err?.response?.data?.error ?? 'Verifique a conexão e tente novamente.');
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }
+  }, [id, buId, canAccess]);
 
-  useEffect(() => { load(); }, [id, buId, canAccess]);
+  useEffect(() => { load(); }, [load]);
+
+  const back = { to: '/ativos', label: 'Voltar para Ativos' };
 
   if (!canAccess) {
     return (
-      <div className="p-8 text-center text-red-600 font-medium">
-        Acesso negado. Permissões necessárias: <code>ativos.can_read</code> e <code>base_instalada.can_read</code>.
+      <div className="space-y-6">
+        <PageHeader title="Dossiê do ativo" back={back} />
+        <EmptyState
+          icon={<Lock className="h-6 w-6" />}
+          title="Acesso negado"
+          description="Para ver o dossiê, seu perfil precisa de permissão de leitura em Ativos e em Base Instalada."
+        />
       </div>
     );
   }
 
+  if (notFound && !data) {
+    return (
+      <NotFoundState
+        headingLevel="h1"
+        title="Ativo não encontrado"
+        description={error ?? 'O ativo não existe ou não pertence à unidade de negócio (BU) ativa.'}
+        action={<Button asChild variant="secondary"><Link to={back.to}>{back.label}</Link></Button>}
+      />
+    );
+  }
+
+  const ativo = data?.ativo;
+  const summary = data?.summary;
+
   return (
-    <div className="flex flex-col h-full bg-gray-50">
-      {/* Header */}
-      <div className="bg-white border-b border-gray-200 px-6 py-4">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate(-1)}
-            className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors"
-          >
-            <ArrowLeft size={18} />
-          </button>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <BookOpen size={20} className="text-green-700 shrink-0" />
-              <h1 className="text-lg font-semibold text-gray-900 truncate">
-                {loading ? 'Carregando...' : data ? `Dossiê — ${data.ativo.descricao}` : 'Dossiê do Ativo'}
-              </h1>
-            </div>
-            {data && (
-              <p className="text-xs text-gray-500 mt-0.5 ml-7">
-                #{data.ativo.id} · S/N: {data.ativo.numero_serie ?? '—'} · Patrimônio: {data.ativo.patrimonio ?? '—'}
-              </p>
-            )}
-          </div>
-          <button
+    <div className="space-y-6">
+      <PageHeader
+        title={ativo ? `Dossiê — ${ativo.descricao}` : 'Dossiê do ativo'}
+        documentTitle={ativo ? `Dossiê do ativo ${ativo.descricao}` : 'Dossiê do ativo'}
+        back={back}
+        meta={ativo && <StatusBadge domain="ativo" status={ativo.status} size="md" />}
+        description={ativo && (
+          <>#{ativo.id} · Nº de série: {ativo.numero_serie ?? '—'} · Patrimônio: {ativo.patrimonio ?? '—'}</>
+        )}
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={load}
+            loading={loading && !!data}
+            loadingText="Atualizando..."
             disabled={loading}
-            className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors disabled:opacity-50"
+            leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}
           >
-            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-          </button>
-        </div>
-      </div>
+            Atualizar dossiê
+          </Button>
+        }
+      />
 
       {error && (
-        <div className="mx-6 mt-4 bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-lg">
-          {error}
-        </div>
+        <ErrorState
+          compact={!!data}
+          title="Não foi possível carregar o dossiê do ativo."
+          description={error}
+          onRetry={load}
+          retrying={loading}
+          className={data ? 'rounded-xl border border-danger-border bg-danger-bg' : undefined}
+        />
       )}
 
       {loading && !data && (
-        <div className="p-8 text-center" data-skeleton>
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-green-700" />
-          <p className="mt-3 text-sm text-gray-500">Gerando dossiê...</p>
+        <div data-skeleton role="status" aria-label="Carregando dossiê do ativo" className="space-y-4">
+          <SkeletonKpiGrid cards={4} />
         </div>
       )}
 
-      {data && (
-        <div className="flex-1 overflow-auto">
-          {/* Summary KPIs */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 px-6 py-4">
-            <KpiCard label="Total de Ciclos" value={data.summary.totalCiclos} />
-            <KpiCard label="Status Atual" value={STATUS_CICLO_LABEL[data.summary.statusOperacionalAtual ?? ''] ?? '—'} />
-            <KpiCard label="Cliente Atual" value={data.summary.clienteAtual ?? '—'} small />
-            <KpiCard label="Localidade Atual" value={data.summary.localidadeAtual ?? '—'} small />
-          </div>
+      {data && ativo && summary && (
+        <>
+          {/* Resumo */}
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <KpiCard label="Total de ciclos" value={summary.totalCiclos} />
+            <KpiCard
+              label="Status do ciclo atual"
+              value={summary.statusOperacionalAtual
+                ? <StatusBadge domain="ciclo" status={summary.statusOperacionalAtual} size="md" />
+                : '—'}
+              hint="Ciclo ainda não encerrado"
+            />
+            <KpiCard label="Cliente atual" value={summary.clienteAtual ?? '—'} small />
+            <KpiCard label="Loja atual" value={summary.lojaAtual ?? '—'} small />
+          </dl>
 
-          {/* Ativo identity card */}
-          <div className="mx-6 mb-4 bg-white rounded-xl border border-gray-200 shadow-sm">
-            <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
-              <Monitor size={15} className="text-green-700" />
-              <span className="text-sm font-semibold text-gray-700">Dados Cadastrais</span>
-            </div>
-            <div className="px-5 py-4 space-y-4 text-sm">
-              {/* Identification */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                <Field label="Descrição"   value={data.ativo.descricao} />
-                <Field label="Status"      value={STATUS_LABEL[data.ativo.status] ?? data.ativo.status} />
-                <Field label="N° de Série" value={data.ativo.numero_serie} />
-                <Field label="Patrimônio"  value={data.ativo.patrimonio} />
-                <Field label="Cód. Terceiros (Ativo)" value={data.ativo.codigo_terceiros} />
-                <Field label="Cadastrado em" value={fmtDate(data.ativo.created_at)} />
-                <Field label="Última Movimentação" value={fmtDt(data.summary.ultimaMovimentacao)} />
-              </div>
+          {/* Dados cadastrais */}
+          <section aria-labelledby="dossie-ativo-cadastro" className="rounded-xl border border-slate-200 bg-white">
+            <SectionTitle id="dossie-ativo-cadastro" icon={<Monitor className="h-4 w-4" />}>Dados cadastrais</SectionTitle>
+            <div className="space-y-4 px-5 py-4 text-sm">
+              <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                <InfoItem label="Descrição" value={ativo.descricao} />
+                <InfoItem label="Status" value={<StatusBadge domain="ativo" status={ativo.status} />} />
+                <InfoItem label="Nº de série" value={ativo.numero_serie} mono />
+                <InfoItem label="Patrimônio" value={ativo.patrimonio} mono />
+                <InfoItem label="Código de terceiros (ativo)" value={ativo.codigo_terceiros} mono />
+                <InfoItem label="Cadastrado em" value={formatDate(ativo.created_at)} />
+                <InfoItem label="Última movimentação" value={formatDateTime(summary.ultimaMovimentacao)} />
+              </dl>
 
-              {/* Product / Model section */}
-              <div className="border-t border-gray-100 pt-4">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-3">Produto / Modelo</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                  <div>
-                    <p className="text-xs text-gray-500">Modelo</p>
-                    <p className="font-medium text-gray-800 mt-0.5">{data.ativo.modelo_nome ?? '—'}</p>
-                    {data.ativo.modelo_codigo_terceiros && (
-                      <span className="font-mono text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mt-0.5 inline-block">
-                        {data.ativo.modelo_codigo_terceiros}
-                      </span>
-                    )}
-                  </div>
-                  {data.ativo.modelo_part_number && (
-                    <div>
-                      <p className="text-xs text-gray-500">Part Number</p>
-                      <p className="font-mono font-medium text-blue-700 mt-0.5">{data.ativo.modelo_part_number}</p>
-                    </div>
+              <div className="border-t border-slate-100 pt-4">
+                <h3 className="mb-3 text-sm font-semibold text-slate-700">Produto e modelo</h3>
+                <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                  <InfoItem label="Modelo" value={ativo.modelo_nome} code={ativo.modelo_codigo_terceiros} />
+                  {ativo.modelo_part_number && <InfoItem label="Part number" value={ativo.modelo_part_number} mono />}
+                  <InfoItem label="Fabricante" value={ativo.fabricante_nome} code={ativo.fabricante_codigo_terceiros} />
+                  <InfoItem label="Tipo de ativo" value={ativo.tipo_ativo_nome} code={ativo.tipo_ativo_codigo_terceiros} />
+                  {(ativo.tecnologia_nome || ativo.tecnologia_codigo_terceiros) && (
+                    <InfoItem label="Tecnologia" value={ativo.tecnologia_nome} code={ativo.tecnologia_codigo_terceiros} />
                   )}
-                  <div>
-                    <p className="text-xs text-gray-500">Fabricante</p>
-                    <p className="font-medium text-gray-800 mt-0.5">{data.ativo.fabricante_nome ?? '—'}</p>
-                    {data.ativo.fabricante_codigo_terceiros && (
-                      <span className="font-mono text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mt-0.5 inline-block">
-                        {data.ativo.fabricante_codigo_terceiros}
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500">Tipo de Ativo</p>
-                    <p className="font-medium text-gray-800 mt-0.5">{data.ativo.tipo_ativo_nome ?? '—'}</p>
-                    {data.ativo.tipo_ativo_codigo_terceiros && (
-                      <span className="font-mono text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mt-0.5 inline-block">
-                        {data.ativo.tipo_ativo_codigo_terceiros}
-                      </span>
-                    )}
-                  </div>
-                  {(data.ativo.tecnologia_nome || data.ativo.tecnologia_codigo_terceiros) && (
-                    <div>
-                      <p className="text-xs text-gray-500">Tecnologia</p>
-                      <p className="font-medium text-gray-800 mt-0.5">{data.ativo.tecnologia_nome ?? '—'}</p>
-                      {data.ativo.tecnologia_codigo_terceiros && (
-                        <span className="font-mono text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded mt-0.5 inline-block">
-                          {data.ativo.tecnologia_codigo_terceiros}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
+                </dl>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Tabs */}
-          <div className="mx-6 mb-1 flex gap-1 border-b border-gray-200">
-            {([
-              { key: 'overview',        label: 'Ciclo Atual',     Icon: Activity },
-              { key: 'ciclos',          label: `Histórico (${data.historicoCiclos.length})`, Icon: History },
-              { key: 'relacionamentos', label: 'Vínculos',        Icon: Users },
-              { key: 'eventos',         label: `Eventos (${data.eventos.length})`, Icon: Activity },
-              { key: 'auditoria',       label: `Auditoria (${data.auditoria.length})`, Icon: BookOpen },
-            ] as const).map(({ key, label, Icon }) => (
-              <button
-                key={key}
-                onClick={() => setTab(key)}
-                className={`flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors -mb-px ${
-                  tab === key
-                    ? 'border-green-600 text-green-700'
-                    : 'border-transparent text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                <Icon size={14} />
-                {label}
-              </button>
-            ))}
-          </div>
+          {/* Abas */}
+          <Tabs value={tab} onValueChange={v => setTab(v as TabKey)}>
+            <TabsList aria-label="Seções do dossiê do ativo">
+              <TabsTrigger value="overview" icon={<Activity aria-hidden="true" />}>Ciclo atual</TabsTrigger>
+              <TabsTrigger value="ciclos" icon={<History aria-hidden="true" />} count={data.historicoCiclos.length}>Histórico</TabsTrigger>
+              <TabsTrigger value="relacionamentos" icon={<Users aria-hidden="true" />}>Vínculos</TabsTrigger>
+              <TabsTrigger value="eventos" icon={<Activity aria-hidden="true" />} count={data.eventos.length}>Eventos</TabsTrigger>
+              <TabsTrigger value="alteracoes" icon={<History aria-hidden="true" />}>Alterações</TabsTrigger>
+              <TabsTrigger value="auditoria" icon={<BookOpen aria-hidden="true" />} count={data.auditoria.length}>Auditoria</TabsTrigger>
+            </TabsList>
 
-          <div className="px-6 pb-6 pt-3">
-            {/* ── Tab: Ciclo Atual ── */}
-            {tab === 'overview' && (
-              data.cicloAtual ? (
-                <CicloCard ciclo={data.cicloAtual} highlight />
+            <TabsContent value="alteracoes">
+              <HistoryTimeline
+                resource="ativos"
+                recordId={ativo.id}
+                fieldLabels={HISTORY_FIELD_LABELS.ativos}
+                formatValue={historyFormatter('ativos')}
+              />
+            </TabsContent>
+
+            <TabsContent value="overview">
+              {data.cicloAtual ? (
+                <CicloCard ciclo={data.cicloAtual} />
               ) : (
-                <EmptyState label="Nenhum ciclo ativo no momento." />
-              )
-            )}
+                <SectionEmpty title="Nenhum ciclo em andamento no momento." />
+              )}
+            </TabsContent>
 
-            {/* ── Tab: Histórico ── */}
-            {tab === 'ciclos' && (
-              data.historicoCiclos.length === 0 ? (
-                <EmptyState label="Nenhum ciclo registrado para este ativo." />
+            <TabsContent value="ciclos">
+              {data.historicoCiclos.length === 0 ? (
+                <SectionEmpty title="Nenhum ciclo registrado para este ativo." />
               ) : (
                 <div className="space-y-3">
                   {data.historicoCiclos.map(c => (
-                    <CicloCard key={c.id} ciclo={c} highlight={c.situacao === 'ATIVO'} />
+                    <CicloCard key={c.id} ciclo={c} isCurrent={c.situacao === 'ATIVO'} />
                   ))}
                 </div>
-              )
-            )}
+              )}
+            </TabsContent>
 
-            {/* ── Tab: Vínculos ── */}
-            {tab === 'relacionamentos' && (
-              <div className="grid sm:grid-cols-2 gap-4">
-                <RelCard title="Clientes" Icon={Users} items={data.relacionamentos.clientes.map(c => c.nome ?? `#${c.id}`)} />
-                <RelCard title="Projetos" Icon={FolderOpen} items={data.relacionamentos.projetos.map(p => `${p.codigo ?? ''} — ${p.nome ?? `#${p.id}`}`.trim())} />
-                <RelCard title="Contratos" Icon={FileText} items={data.relacionamentos.contratos.map(c => c.numero ?? `#${c.id}`)} />
-                <RelCard title="Localidades" Icon={MapPin} items={data.relacionamentos.localidades.map(l => `${l.nome}${l.cidade ? ` · ${l.cidade}/${l.estado}` : ''}`)} />
+            <TabsContent value="relacionamentos">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <RelCard title="Clientes" icon={<Users className="h-4 w-4" />} items={data.relacionamentos.clientes.map(c => c.nome ?? `#${c.id}`)} />
+                <RelCard title="Projetos" icon={<FolderOpen className="h-4 w-4" />} items={data.relacionamentos.projetos.map(p => `${p.codigo ?? ''} — ${p.nome ?? `#${p.id}`}`.trim())} />
+                <RelCard title="Contratos" icon={<FileText className="h-4 w-4" />} items={data.relacionamentos.contratos.map(c => c.numero ?? `#${c.id}`)} />
+                <RelCard title="Lojas" icon={<MapPin className="h-4 w-4" />} items={(data.relacionamentos.lojas ?? []).map(l => lojaTexto(l, true) ?? `#${l.id}`)} />
               </div>
-            )}
+            </TabsContent>
 
-            {/* ── Tab: Eventos ── */}
-            {tab === 'eventos' && (
-              data.eventos.length === 0 ? (
-                <EmptyState label="Nenhum evento de domínio registrado para este ativo." />
-              ) : (
-                <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
-                      <tr>
-                        <th className="text-left px-4 py-2.5">Tipo de Evento</th>
-                        <th className="text-left px-4 py-2.5">Entidade</th>
-                        <th className="text-left px-4 py-2.5">Ator</th>
-                        <th className="text-left px-4 py-2.5">Fonte</th>
-                        <th className="text-left px-4 py-2.5">Status</th>
-                        <th className="text-left px-4 py-2.5">Ocorrido em</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.eventos.map(e => (
-                        <tr key={e.id} className="border-t border-gray-100 hover:bg-gray-50">
-                          <td className="px-4 py-2.5 font-mono text-xs text-green-800">{e.event_type}</td>
-                          <td className="px-4 py-2.5 text-gray-600">{e.aggregate_type}</td>
-                          <td className="px-4 py-2.5 text-gray-500">{e.actor_user_id ? `#${e.actor_user_id}` : e.actor_type}</td>
-                          <td className="px-4 py-2.5 text-gray-500">{e.source}</td>
-                          <td className="px-4 py-2.5">
-                            <span className={`text-xs px-2 py-0.5 rounded-full ${e.status === 'PROCESSED' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>
-                              {e.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtDt(e.occurred_at)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            )}
+            <TabsContent value="eventos">
+              <DataTable
+                caption="Eventos de domínio do ativo"
+                data={data.eventos}
+                getRowId={e => String(e.id)}
+                emptyState={<EmptyState compact title="Nenhum evento de domínio registrado para este ativo." />}
+                columns={[
+                  { id: 'tipo', header: 'Tipo de evento', cell: e => <span className="font-mono text-xs text-slate-800">{e.event_type}</span> },
+                  { id: 'entidade', header: 'Entidade', cell: e => enumLabel(ENTIDADE_LABELS, e.aggregate_type) },
+                  { id: 'autor', header: 'Responsável', cell: e => autorLabel(e.actor_user_id, e.actor_type) },
+                  { id: 'origem', header: 'Origem', cell: e => enumLabel(ORIGEM_LABELS, e.source) },
+                  { id: 'status', header: 'Status', cell: e => <StatusBadge domain="eventoDominio" status={e.status} /> },
+                  { id: 'data', header: 'Ocorrido em', cell: e => <span className="whitespace-nowrap">{formatDateTime(e.occurred_at)}</span> },
+                ]}
+              />
+            </TabsContent>
 
-            {/* ── Tab: Auditoria ── */}
-            {tab === 'auditoria' && (
-              data.auditoria.length === 0 ? (
-                <EmptyState label="Nenhum registro de auditoria para este ativo." />
-              ) : (
-                <div className="bg-white rounded-xl border border-gray-200 overflow-hidden shadow-sm">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
-                      <tr>
-                        <th className="text-left px-4 py-2.5">Ação</th>
-                        <th className="text-left px-4 py-2.5">Ator</th>
-                        <th className="text-left px-4 py-2.5">Resultado</th>
-                        <th className="text-left px-4 py-2.5">Data/Hora</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.auditoria.map(a => (
-                        <tr key={a.id} className="border-t border-gray-100 hover:bg-gray-50">
-                          <td className="px-4 py-2.5 font-medium text-gray-800">{a.action}</td>
-                          <td className="px-4 py-2.5 text-gray-500">{a.actor_user_id ? `#${a.actor_user_id}` : '—'}</td>
-                          <td className="px-4 py-2.5">
-                            <span className={`text-xs px-2 py-0.5 rounded-full ${a.result === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                              {a.result}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtDt(a.created_at)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            )}
-          </div>
-        </div>
+            <TabsContent value="auditoria">
+              <DataTable
+                caption="Registros de auditoria do ativo"
+                data={data.auditoria}
+                getRowId={a => String(a.id)}
+                emptyState={<EmptyState compact title="Nenhum registro de auditoria para este ativo." />}
+                columns={[
+                  { id: 'acao', header: 'Ação', cell: a => <span className="font-mono text-xs text-slate-800">{a.action}</span> },
+                  { id: 'autor', header: 'Responsável', cell: a => autorLabel(a.actor_user_id) },
+                  { id: 'resultado', header: 'Resultado', cell: a => <StatusBadge domain="auditoria" status={a.result} /> },
+                  { id: 'data', header: 'Data e hora', cell: a => <span className="whitespace-nowrap">{formatDateTime(a.created_at)}</span> },
+                ]}
+              />
+            </TabsContent>
+          </Tabs>
+        </>
       )}
     </div>
   );
@@ -398,102 +356,130 @@ export const AtivoDossie: React.FC = () => {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function KpiCard({ label, value, small }: { label: string; value: string | number; small?: boolean }) {
+function SectionTitle({ id, icon, children }: { id: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 shadow-sm">
-      <p className="text-xs text-gray-500 mb-1">{label}</p>
-      <p className={`font-semibold text-gray-900 truncate ${small ? 'text-sm' : 'text-lg'}`}>{value}</p>
+    <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3">
+      <span className="text-slate-500" aria-hidden="true">{icon}</span>
+      <h2 id={id} className="text-sm font-semibold text-slate-800">{children}</h2>
     </div>
   );
 }
 
-function Field({ label, value }: { label: string; value: string | null | undefined }) {
+function KpiCard({ label, value, hint, small }: { label: string; value: React.ReactNode; hint?: string; small?: boolean }) {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
   return (
-    <div>
-      <p className="text-xs text-gray-500">{label}</p>
-      <p className="font-medium text-gray-800 mt-0.5">{value ?? '—'}</p>
+    <div data-kpi className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <dt className="text-xs font-medium text-slate-600">{label}</dt>
+      <dd className={`mt-1 truncate font-semibold text-slate-900 ${small ? 'text-sm' : 'text-lg'}`} title={text}>{value}</dd>
+      {hint && <dd className="mt-0.5 text-xs text-slate-600">{hint}</dd>}
     </div>
   );
 }
 
-function CicloCard({ ciclo, highlight }: { ciclo: CicloRow; highlight?: boolean }) {
-  const statusColor = STATUS_CICLO_COLOR[ciclo.status] ?? 'bg-gray-100 text-gray-600';
+function InfoItem({ label, value, mono, code }: {
+  label: string;
+  value: React.ReactNode;
+  mono?: boolean;
+  /** Código de terceiros exibido abaixo do valor. */
+  code?: string | null;
+}) {
+  const empty = value === null || value === undefined || value === '';
   return (
-    <div className={`bg-white rounded-xl border shadow-sm overflow-hidden ${highlight ? 'border-green-200' : 'border-gray-200'}`}>
-      <div className={`px-5 py-2.5 flex items-center justify-between ${highlight ? 'bg-green-50' : 'bg-gray-50'}`}>
-        <span className="text-sm font-semibold text-gray-800">{ciclo.ciclo_codigo ?? `Ciclo #${ciclo.id}`}</span>
-        <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${statusColor}`}>
-          {STATUS_CICLO_LABEL[ciclo.status] ?? ciclo.status}
-        </span>
-      </div>
-      <div className="px-5 py-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-        <Field label="Cliente"    value={ciclo.cliente_nome} />
-        <Field label="Projeto"    value={ciclo.nome_projeto ? `${ciclo.codigo_projeto ?? ''} — ${ciclo.nome_projeto}` : null} />
-        <Field label="Contrato"   value={ciclo.numero_contrato} />
-        <Field label="Localidade" value={ciclo.localidade_nome ? `${ciclo.localidade_nome}${ciclo.localidade_cidade ? ` · ${ciclo.localidade_cidade}/${ciclo.localidade_estado}` : ''}` : null} />
-        <Field label="Início"     value={fmtDate(ciclo.data_inicio)} />
-        <Field label="Fim"        value={fmtDate(ciclo.data_fim)} />
-        {ciclo.monitoramento && <Field label="Monitoramento" value={ciclo.monitoramento} />}
-        {ciclo.parcela_total !== null && <Field label="Parcelas" value={`${ciclo.parcela_atual ?? '?'} / ${ciclo.parcela_total}`} />}
-      </div>
-      {(ciclo.nf_saida || ciclo.filial_saida_codigo || ciclo.data_nf_saida || ciclo.chave_acesso_nf_saida || (ciclo.total_anexos ?? 0) > 0) && (
-        <div className="px-5 pb-4 border-t border-gray-100 pt-3">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-2">Dados Fiscais</p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-            {ciclo.nf_saida && <Field label="NF Saída" value={ciclo.nf_saida_serie ? `${ciclo.nf_saida} / ${ciclo.nf_saida_serie}` : ciclo.nf_saida} />}
-            {ciclo.filial_saida_codigo && <Field label="Filial" value={ciclo.filial_saida_nome ? `${ciclo.filial_saida_codigo} — ${ciclo.filial_saida_nome}` : ciclo.filial_saida_codigo} />}
-            {ciclo.data_nf_saida && <Field label="Data NF" value={fmtDate(ciclo.data_nf_saida)} />}
+    <div className="min-w-0">
+      <dt className="text-xs text-slate-600">{label}</dt>
+      <dd className={`mt-0.5 break-words font-medium text-slate-800 ${mono ? 'font-mono text-sm' : ''}`}>
+        {empty ? '—' : value}
+      </dd>
+      {code && (
+        <dd className="mt-1">
+          <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700">
+            <span className="sr-only">Código de terceiros: </span>{code}
+          </span>
+        </dd>
+      )}
+    </div>
+  );
+}
+
+function CicloCard({ ciclo, isCurrent }: { ciclo: CicloRow; isCurrent?: boolean }) {
+  const monitoramento = monitoramentoLabel(ciclo.monitoramento);
+  const motivo = motivoLabel(ciclo.motivo_monitoramento);
+  const temFiscal = !!(ciclo.nf_saida || ciclo.filial_saida_codigo || ciclo.data_nf_saida || ciclo.chave_acesso_nf_saida || (ciclo.total_anexos ?? 0) > 0);
+  return (
+    <article className={`overflow-hidden rounded-xl border bg-white ${isCurrent ? 'border-slate-300' : 'border-slate-200'}`}>
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="break-all font-mono text-sm font-semibold text-slate-800">{ciclo.ciclo_codigo ?? `Ciclo #${ciclo.id}`}</h3>
+          {isCurrent && <Badge tone="neutral">Ciclo atual</Badge>}
+        </div>
+        <StatusBadge domain="ciclo" status={ciclo.status} size="md" />
+      </header>
+      <dl className="grid grid-cols-2 gap-3 px-5 py-4 text-sm sm:grid-cols-3">
+        <InfoItem label="Cliente" value={ciclo.cliente_nome} />
+        <InfoItem label="Projeto" value={ciclo.nome_projeto ? `${ciclo.codigo_projeto ?? ''} — ${ciclo.nome_projeto}` : null} />
+        <InfoItem label="Contrato" value={ciclo.numero_contrato} />
+        <InfoItem label="Loja" value={lojaTexto({ codigo_terceiros: ciclo.cliente_codigo_terceiros, nome_fantasia: ciclo.cliente_nome_fantasia, cidade: ciclo.cliente_cidade, uf: ciclo.cliente_uf }, true)} />
+        <InfoItem label="Início" value={formatDate(ciclo.data_inicio)} />
+        <InfoItem label="Fim" value={formatDate(ciclo.data_fim)} />
+        {ciclo.status_operacional && (
+          <InfoItem label="Status operacional" value={<StatusBadge domain="statusOperacional" status={ciclo.status_operacional} />} />
+        )}
+        {monitoramento && <InfoItem label="Monitoramento" value={monitoramento} />}
+        {motivo && <InfoItem label="Motivo do monitoramento" value={motivo} />}
+        {ciclo.parcela_total !== null && ciclo.parcela_total !== undefined && (
+          <InfoItem label="Parcelas" value={`${ciclo.parcela_atual ?? '?'} de ${ciclo.parcela_total}`} />
+        )}
+      </dl>
+      {temFiscal && (
+        <div className="border-t border-slate-100 px-5 pb-4 pt-3">
+          <h4 className="mb-2 text-sm font-semibold text-slate-700">Dados fiscais</h4>
+          <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+            {ciclo.nf_saida && <InfoItem label="NF de saída" value={ciclo.nf_saida_serie ? `${ciclo.nf_saida} / ${ciclo.nf_saida_serie}` : ciclo.nf_saida} />}
+            {ciclo.filial_saida_codigo && (
+              <InfoItem label="Filial de saída" value={ciclo.filial_saida_nome ? `${ciclo.filial_saida_codigo} — ${ciclo.filial_saida_nome}` : ciclo.filial_saida_codigo} />
+            )}
+            {ciclo.data_nf_saida && <InfoItem label="Data da NF" value={formatDate(ciclo.data_nf_saida)} />}
             {ciclo.chave_acesso_nf_saida && (
               <div className="col-span-2 sm:col-span-3">
-                <p className="text-xs text-gray-400 mb-0.5">Chave de Acesso NFe</p>
-                <p className="font-mono text-xs text-gray-600 break-all">{ciclo.chave_acesso_nf_saida}</p>
+                <InfoItem label="Chave de acesso da NF-e" value={<span className="break-all text-xs text-slate-700">{ciclo.chave_acesso_nf_saida}</span>} mono />
               </div>
             )}
             {ciclo.observacao_fiscal && (
               <div className="col-span-2 sm:col-span-3">
-                <Field label="Obs. Fiscal" value={ciclo.observacao_fiscal} />
+                <InfoItem label="Observação fiscal" value={ciclo.observacao_fiscal} />
               </div>
             )}
             {(ciclo.total_anexos ?? 0) > 0 && (
-              <div>
-                <p className="text-xs text-gray-400 mb-0.5">Documentos</p>
-                <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-xs font-semibold text-blue-700">
-                  {ciclo.total_anexos} anexo{ciclo.total_anexos !== 1 ? 's' : ''}
-                </span>
-              </div>
+              <InfoItem label="Documentos" value={<Badge tone="neutral">{pluralize(ciclo.total_anexos, 'anexo', 'anexos')}</Badge>} />
             )}
-          </div>
+          </dl>
         </div>
       )}
-    </div>
+    </article>
   );
 }
 
-function RelCard({ title, Icon, items }: { title: string; Icon: any; items: string[] }) {
+function RelCard({ title, icon, items }: { title: string; icon: React.ReactNode; items: string[] }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
-      <div className="px-5 py-3 border-b border-gray-100 flex items-center gap-2">
-        <Icon size={15} className="text-green-700" />
-        <span className="text-sm font-semibold text-gray-700">{title}</span>
-        <span className="ml-auto text-xs text-gray-400">{items.length}</span>
+    <section className="rounded-xl border border-slate-200 bg-white" aria-label={title}>
+      <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3">
+        <span className="text-slate-500" aria-hidden="true">{icon}</span>
+        <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
+        <span className="ml-auto text-xs text-slate-600">{items.length}</span>
       </div>
       {items.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-gray-400 italic">Nenhum</p>
+        <p className="px-5 py-4 text-sm text-slate-600">Nenhum vínculo.</p>
       ) : (
-        <ul className="divide-y divide-gray-50">
+        <ul className="divide-y divide-slate-100">
           {items.map((item, i) => (
-            <li key={i} className="px-5 py-2.5 text-sm text-gray-700">{item}</li>
+            <li key={i} className="break-words px-5 py-2.5 text-sm text-slate-700">{item}</li>
           ))}
         </ul>
       )}
-    </div>
+    </section>
   );
 }
 
-function EmptyState({ label }: { label: string }) {
-  return (
-    <div className="py-12 text-center text-sm text-gray-400 bg-white rounded-xl border border-gray-200 shadow-sm">
-      {label}
-    </div>
-  );
+function SectionEmpty({ title }: { title: string }) {
+  return <EmptyState compact title={title} className="rounded-xl border border-slate-200 bg-white" />;
 }

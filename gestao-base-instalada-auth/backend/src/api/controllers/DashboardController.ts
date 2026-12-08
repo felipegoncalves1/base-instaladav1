@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { DashboardService } from '../../services/DashboardService';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 
@@ -25,7 +25,7 @@ export class DashboardController {
       });
       sendSuccess(res, result, 'Dashboard carregado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar dashboard.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao carregar dashboard.');
     }
   }
 }

@@ -1,10 +1,13 @@
 import { randomUUID } from 'crypto';
 import db from '../config/db';
 import { getRequestContext } from '../utils/requestContext';
+import { normalizeCnpj } from '../utils/cnpj';
+import { cicloCodigoYear, todaySaoPaulo } from '../utils/saoPauloTime';
 import { sanitizePayload } from '../utils/sensitiveData';
 import { AuditService } from './AuditService';
 import { DomainEventService } from './DomainEventService';
 import { EntitySnapshotService } from './EntitySnapshotService';
+import type { OperationalScope } from './OperationalScopeService';
 
 // ─── Payload types ─────────────────────────────────────────────────────────────
 
@@ -100,7 +103,7 @@ export interface ProcessHeaders {
 
 type ItemAction = 'CREATED' | 'UPDATED' | 'IGNORED' | 'REJECTED';
 type ItemStatus = 'VALIDADO' | 'ERRO';
-type ImportStatus =
+export type ImportStatus =
   | 'RECEBIDO'
   | 'PROCESSANDO'
   | 'PROCESSADO'
@@ -143,10 +146,7 @@ export interface ProcessResult {
 }
 
 // ─── Internal helpers ──────────────────────────────────────────────────────────
-
-function normalizeCnpj(cnpj: string): string {
-  return cnpj.replace(/[\.\-\/\s]/g, '');
-}
+// normalizeCnpj vem de utils/cnpj (aceita o CNPJ alfanumérico, em maiúsculas).
 
 // `localidades.tipo_localidade` is NOT NULL with no default — every caller of
 // upsertLocalidade must resolve to one of these, never null/undefined.
@@ -156,8 +156,122 @@ function buildAppError(msg: string, status = 400): Error {
   return Object.assign(new Error(msg), { status });
 }
 
-function isTrxError(e: unknown): e is Error {
-  return e instanceof Error;
+export const ITEM_UNEXPECTED_ERROR = 'Erro inesperado no processamento do item.';
+export const REPARO_ITEM_UNEXPECTED_ERROR = 'Erro inesperado no reparo do item.';
+const IMPORT_NOT_FOUND = 'Importação não encontrada.';
+export const IMPORT_ACCESS_DENIED = 'Acesso não autorizado a esta importação.';
+
+/**
+ * Status HTTP da resposta do recebimento para o status final da importação. O mesmo
+ * valor vai para a resposta (controller) e para `integration_logs.http_status` —
+ * antes o log gravava 200 mesmo quando a resposta era 201, 207 ou 422.
+ */
+export function httpStatusForImportStatus(status: ImportStatus): number {
+  return status === 'IGNORADO_POR_IDEMPOTENCIA' ? 200
+    : status === 'ERRO' ? 422
+    : status === 'PROCESSADO_COM_ERROS' ? 207
+    : 201;
+}
+
+/**
+ * Mensagem do item que falhou: erro de regra (status 4xx) mantém o texto; erro
+ * inesperado (banco, driver, falha de programação) vira a mensagem padrão e o
+ * detalhe técnico fica só no log do servidor. Antes o texto do driver ia para a
+ * resposta e para o `result_json`.
+ */
+export function itemFailureMessage(err: unknown, fallback = ITEM_UNEXPECTED_ERROR): string {
+  const status = Number((err as { status?: unknown } | null)?.status);
+  if (err instanceof Error && Number.isInteger(status) && status >= 400 && status < 500 && err.message.trim()) {
+    return err.message;
+  }
+  console.error('[IntegracaoEscopoService] erro inesperado:', err);
+  return fallback;
+}
+
+export const INTEGRACAO_PAGINATION = { defaultPageSize: 20, maxPageSize: 100 } as const;
+
+/**
+ * Página e tamanho das consultas da integração. Valor ausente, não numérico (NaN),
+ * zero ou negativo → padrão (página 1, 20 por página); tamanho com teto de 100.
+ * Antes `page=x` ecoava null, `pageSize=x` listava tudo e `pageSize=-1` dava 500.
+ */
+export function resolveIntegracaoPagination(page?: number, pageSize?: number): { page: number; pageSize: number; offset: number } {
+  const validPositive = (value: unknown): number | null => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+    const floored = Math.floor(value);
+    return floored >= 1 && Number.isSafeInteger(floored) ? floored : null;
+  };
+  const resolvedPage = validPositive(page) ?? 1;
+  const resolvedPageSize = Math.min(validPositive(pageSize) ?? INTEGRACAO_PAGINATION.defaultPageSize, INTEGRACAO_PAGINATION.maxPageSize);
+  return { page: resolvedPage, pageSize: resolvedPageSize, offset: (resolvedPage - 1) * resolvedPageSize };
+}
+
+/** Valor que o `sanitizePayload` grava para um identificador do resultado. */
+function maskedIdentifier(value: string): string {
+  return (sanitizePayload({ externalItemId: value }) as { externalItemId: string }).externalItemId;
+}
+
+/**
+ * Resultado guardado em `integration_imports.result_json`: mascarado como antes,
+ * exceto os identificadores (sourceSystem, externalId e externalItemId dos itens),
+ * que já ficam sem máscara nas colunas `source_system`, `external_id` e
+ * `external_item_id`. Antes um id numérico de 10 a 14 dígitos era gravado como
+ * telefone/CPF/CNPJ mascarado e o reenvio idempotente respondia o id estragado.
+ */
+export function buildStoredResult(result: ProcessResult): ProcessResult {
+  const masked = sanitizePayload(result);
+  return {
+    ...masked,
+    sourceSystem: result.sourceSystem,
+    externalId: result.externalId,
+    items: masked.items.map((item, index) => ({ ...item, externalItemId: result.items[index]?.externalItemId ?? null })),
+  };
+}
+
+/**
+ * Resposta do reenvio idempotente a partir do `result_json` guardado: devolve os
+ * identificadores como vieram na primeira resposta. Importações gravadas antes da
+ * correção têm o `result_json` mascarado; os valores são recuperados das colunas
+ * sem máscara (`source_system`/`external_id` da importação e `external_item_id`
+ * dos itens) — o id do item só quando um único valor gravado gera aquela máscara.
+ */
+export function restoreStoredIdentifiers(
+  stored: ProcessResult,
+  raw: { sourceSystem?: string | null; externalId?: string | null; externalItemIds?: string[] },
+): ProcessResult {
+  const restored: ProcessResult = { ...stored };
+  if (typeof raw.sourceSystem === 'string' && raw.sourceSystem) restored.sourceSystem = raw.sourceSystem;
+  if (typeof raw.externalId === 'string' && raw.externalId && stored.externalId != null) restored.externalId = raw.externalId;
+
+  const rawIds = [...new Set((raw.externalItemIds ?? []).filter((id): id is string => typeof id === 'string' && id !== ''))];
+  if (Array.isArray(stored.items) && rawIds.length > 0) {
+    restored.items = stored.items.map((item) => {
+      const current = item?.externalItemId;
+      if (typeof current !== 'string' || rawIds.includes(current)) return item;
+      const candidates = rawIds.filter((id) => maskedIdentifier(id) === current);
+      return candidates.length === 1 ? { ...item, externalItemId: candidates[0] } : item;
+    });
+  }
+  return restored;
+}
+
+function parseStoredResult(resultJson: unknown): ProcessResult | null {
+  if (typeof resultJson !== 'string' || !resultJson) return null;
+  try {
+    const parsed = JSON.parse(resultJson);
+    return parsed && typeof parsed === 'object' ? parsed as ProcessResult : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Projetos liberados para o acesso restrito, ou null quando o acesso é à BU inteira
+ * (ou não há escopo — chamadas internas). Lista vazia = nenhum projeto liberado.
+ */
+function restrictedProjectIds(scope?: OperationalScope | null): number[] | null {
+  if (!scope || scope.accessMode !== 'PROJECT_RESTRICTED') return null;
+  return Array.isArray(scope.allowedProjectIds) ? scope.allowedProjectIds : [];
 }
 
 // ─── Service ───────────────────────────────────────────────────────────────────
@@ -179,8 +293,9 @@ export class IntegracaoEscopoService {
     // 1. Check idempotency ──────────────────────────────────────────────────────
     const prior = await this.findPriorImport(businessUnitId, payload, headers.idempotencyKey);
     if (prior) {
-      const priorResult: ProcessResult = prior.result_json
-        ? JSON.parse(prior.result_json)
+      const stored = parseStoredResult(prior.result_json);
+      const priorResult: ProcessResult = stored
+        ? await this.restoreReplayIdentifiers(prior, stored)
         : { importId: prior.id, flowType: 'ESCOPO_CONTRATADO', sourceSystem: payload.sourceSystem, externalId: payload.externalId ?? null, status: 'IGNORADO_POR_IDEMPOTENCIA', totalItems: 0, processedItems: 0, failedItems: 0, items: [] };
       priorResult.status = 'IGNORADO_POR_IDEMPOTENCIA';
       return priorResult;
@@ -231,7 +346,7 @@ export class IntegracaoEscopoService {
     for (const item of payload.itens) {
       try {
         const result = await this.processItem(
-          importId, businessUnitId, payload, item, actorId, ip, ua,
+          importId, businessUnitId, payload, item, actorId, ip, ua, headers.idempotencyKey,
         );
         itemResults.push(result);
         if (result.status === 'VALIDADO') {
@@ -240,7 +355,8 @@ export class IntegracaoEscopoService {
           failedCount++;
         }
       } catch (err: unknown) {
-        const errMsg = isTrxError(err) ? err.message : 'Erro inesperado no processamento do item.';
+        // Transação do item desfeita: com ela somem a trilha e os eventos do item.
+        const errMsg = itemFailureMessage(err);
         itemResults.push({
           externalItemId: item.externalItemId ?? null,
           status: 'ERRO',
@@ -307,7 +423,7 @@ export class IntegracaoEscopoService {
       processed_items: processedCount,
       failed_items: failedCount,
       processed_at: new Date(),
-      result_json: JSON.stringify(sanitizePayload(finalResult)),
+      result_json: JSON.stringify(buildStoredResult(finalResult)),
     });
 
     // 6. Emit processed event ──────────────────────────────────────────────────
@@ -341,7 +457,7 @@ export class IntegracaoEscopoService {
       sourceSystem: payload.sourceSystem,
       correlationId: headers.correlationId,
       idempotencyKey: headers.idempotencyKey,
-      httpStatus: 200,
+      httpStatus: httpStatusForImportStatus(finalStatus),
       status: finalStatus,
       requestSummary: `itens=${payload.itens.length} externalId=${payload.externalId ?? '-'}`,
       responseSummary: `processados=${processedCount} falhas=${failedCount}`,
@@ -349,6 +465,80 @@ export class IntegracaoEscopoService {
     });
 
     return finalResult;
+  }
+
+  // ── Reenvio idempotente: identificadores da primeira resposta ────────────────
+
+  private static async restoreReplayIdentifiers(prior: any, stored: ProcessResult): Promise<ProcessResult> {
+    // Só importações gravadas antes da correção têm o id do item mascarado (contém "*").
+    const needsItemIds = Array.isArray(stored.items)
+      && stored.items.some((item) => typeof item?.externalItemId === 'string' && item.externalItemId.includes('*'));
+    let externalItemIds: string[] = [];
+    if (needsItemIds) {
+      const rows = await db('escopo_contratado_itens')
+        .where({ integration_import_id: prior.id })
+        .whereNotNull('external_item_id')
+        .select('external_item_id');
+      externalItemIds = Array.isArray(rows) ? rows.map((row: any) => row.external_item_id) : [];
+    }
+    return restoreStoredIdentifiers(stored, {
+      sourceSystem: prior.source_system ?? null,
+      externalId: prior.external_id ?? null,
+      externalItemIds,
+    });
+  }
+
+  // ── Item já gravado (mesma importação ou reenvio do mesmo lote) ──────────────
+
+  /**
+   * Item já gravado com o mesmo id externo: primeiro na própria importação (id
+   * repetido no lote, como antes); depois, item VALIDADO de importação anterior do
+   * mesmo lote — mesmo sistema de origem + id externo do lote, ou mesma chave de
+   * idempotência. Antes só a importação atual (sempre nova) era consultada e o
+   * reenvio de uma importação PROCESSADO_COM_ERROS criava de novo os itens, ativos e
+   * ciclos que já tinham dado certo. Itens com ERRO não casam: são reprocessados.
+   */
+  private static async findExistingItem(
+    trx: any,
+    buId: number,
+    importId: number,
+    payload: EscopoContratadoPayload,
+    idempotencyKey: string | undefined,
+    externalItemId: string,
+  ): Promise<any | null> {
+    const sameImport = await trx('escopo_contratado_itens')
+      .where({ integration_import_id: importId, external_item_id: externalItemId })
+      .whereNull('deleted_at')
+      .first();
+    if (sameImport) return sameImport;
+
+    const byExternal = Boolean(payload.sourceSystem && payload.externalId);
+    if (!byExternal && !idempotencyKey) return null;
+
+    const previous = await trx('escopo_contratado_itens as ei')
+      .where('ei.business_unit_id', buId)
+      .where('ei.external_item_id', externalItemId)
+      .where('ei.status', 'VALIDADO')
+      .where('ei.integration_import_id', '<>', importId)
+      .whereNull('ei.deleted_at')
+      .whereIn('ei.integration_import_id', function batchImports(this: any) {
+        this.select('ii.id')
+          .from('integration_imports as ii')
+          .where('ii.business_unit_id', buId)
+          .where('ii.flow_type', 'ESCOPO_CONTRATADO')
+          .whereNull('ii.deleted_at')
+          .where(function sameBatch(this: any) {
+            if (byExternal) {
+              this.orWhere(function sameExternal(this: any) {
+                this.where('ii.source_system', payload.sourceSystem).where('ii.external_id', payload.externalId);
+              });
+            }
+            if (idempotencyKey) this.orWhere('ii.idempotency_key', idempotencyKey);
+          });
+      })
+      .orderBy('ei.id', 'asc')
+      .first('ei.*');
+    return previous ?? null;
   }
 
   // ── Process single item ───────────────────────────────────────────────────────
@@ -361,6 +551,7 @@ export class IntegracaoEscopoService {
     actorId: number,
     ip: string,
     ua: string,
+    idempotencyKey?: string,
   ): Promise<ItemResult> {
     const errors: string[] = [];
 
@@ -411,10 +602,7 @@ export class IntegracaoEscopoService {
 
       // Idempotency check for item ───────────────────────────────────────────────
       const existingItem = item.externalItemId
-        ? await trx('escopo_contratado_itens')
-          .where({ integration_import_id: importId, external_item_id: item.externalItemId })
-          .whereNull('deleted_at')
-          .first()
+        ? await this.findExistingItem(trx, businessUnitId, importId, payload, idempotencyKey, item.externalItemId)
         : null;
 
       let itemDbId: number;
@@ -424,6 +612,10 @@ export class IntegracaoEscopoService {
         await trx('escopo_contratado_itens')
           .where({ id: existingItem.id })
           .update({
+            // Item de importação anterior do mesmo lote passa para a importação atual:
+            // os ativos/ciclos que faltavam vão para ela, e o diagnóstico, o reparo, as
+            // contagens e o escopo por projeto da importação nova precisam enxergar o item.
+            integration_import_id: importId,
             quantidade_contratada: item.quantidade,
             quantidade_pendente: item.quantidade - (existingItem.quantidade_implantada ?? 0),
             observacao: item.observacao ?? existingItem.observacao,
@@ -468,7 +660,9 @@ export class IntegracaoEscopoService {
         ? 'integracao.escopo_contratado_item_criado'
         : 'integracao.escopo_contratado_item_atualizado';
 
-      DomainEventService.recordEvent({
+      // Eventos pela transação do item: desfeito o item, os eventos somem junto
+      // (antes ficavam gravados por outra conexão e o despachante de webhooks os enviava).
+      await DomainEventService.recordEvent({
         eventType,
         aggregateType: 'escopo_item',
         aggregateId: itemDbId,
@@ -476,10 +670,10 @@ export class IntegracaoEscopoService {
         actorUserId: actorId,
         source: 'API',
         payload: { importId, itemId: itemDbId, externalItemId: item.externalItemId, clienteId, projetoId, modeloAtivoId, quantidade: item.quantidade, ativosCreated, ciclosCreated },
-      }).catch(() => {});
+      }, trx);
 
       if (ciclosCreated > 0) {
-        DomainEventService.recordEvent({
+        await DomainEventService.recordEvent({
           eventType: 'integracao.escopo_contratado_ciclos_pendentes_criados',
           aggregateType: 'escopo_item',
           aggregateId: itemDbId,
@@ -487,7 +681,7 @@ export class IntegracaoEscopoService {
           actorUserId: actorId,
           source: 'API',
           payload: { importId, itemId: itemDbId, clienteId, projetoId, localidadeId, modeloAtivoId, ciclosCreated, ativosCreated },
-        }).catch(() => {});
+        }, trx);
       }
 
       return {
@@ -558,7 +752,7 @@ export class IntegracaoEscopoService {
       if (Object.keys(updates).length > 0) {
         updates.updated_at = new Date();
         await trx('clientes').where({ id: existing.id }).update(updates);
-        AuditService.log({ actorUserId: actorId, action: 'edicao_cliente_integracao', entity: 'clientes', recordId: existing.id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: updates }).catch(() => {});
+        await AuditService.logWith(trx, { actorUserId: actorId, action: 'edicao_cliente_integracao', entity: 'clientes', recordId: existing.id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: updates });
       }
       return existing.id;
     }
@@ -577,7 +771,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_cliente_integracao', entity: 'clientes', recordId: clienteId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, razao_social: data.razaoSocial } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_cliente_integracao', entity: 'clientes', recordId: clienteId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, razao_social: data.razaoSocial } });
     return clienteId;
   }
 
@@ -619,7 +813,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_projeto_integracao', entity: 'projetos', recordId: projetoId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, codigo_projeto: data.codigoProjeto } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_projeto_integracao', entity: 'projetos', recordId: projetoId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, codigo_projeto: data.codigoProjeto } });
     return projetoId;
   }
 
@@ -669,7 +863,7 @@ export class IntegracaoEscopoService {
       status: statusContrato,
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_contrato_integracao', entity: 'contratos', recordId: contratoId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, numero_contrato: data.numeroContrato } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_contrato_integracao', entity: 'contratos', recordId: contratoId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, numero_contrato: data.numeroContrato } });
     return contratoId;
   }
 
@@ -737,7 +931,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_localidade_integracao', entity: 'localidades', recordId: localidadeId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome, cliente_id: clienteId } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_localidade_integracao', entity: 'localidades', recordId: localidadeId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome, cliente_id: clienteId } });
     return localidadeId;
   }
 
@@ -781,7 +975,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_fabricante_integracao', entity: 'fabricantes', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_fabricante_integracao', entity: 'fabricantes', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome } });
     return id;
   }
 
@@ -820,7 +1014,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_tecnologia_integracao', entity: 'tecnologias', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_tecnologia_integracao', entity: 'tecnologias', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome } });
     return id;
   }
 
@@ -859,7 +1053,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_tipo_ativo_integracao', entity: 'tipos_ativo', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_tipo_ativo_integracao', entity: 'tipos_ativo', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome } });
     return id;
   }
 
@@ -921,7 +1115,7 @@ export class IntegracaoEscopoService {
       status: 'ATIVO',
     });
 
-    AuditService.log({ actorUserId: actorId, action: 'criacao_modelo_integracao', entity: 'modelos_ativo', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome, fabricante_id: fabricanteId } }).catch(() => {});
+    await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_modelo_integracao', entity: 'modelos_ativo', recordId: id, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { business_unit_id: buId, nome: data.nome, fabricante_id: fabricanteId } });
     return id;
   }
 
@@ -983,22 +1177,89 @@ export class IntegracaoEscopoService {
           .whereNull('deleted_at')
           .first();
         if (pendenteCiclo) {
-          await trx('base_instalada_ciclos').where({ id: pendenteCiclo.id }).update({
-            status: 'CANCELADO',
-            situacao: 'ENCERRADO',
-            data_cancelamento: new Date(),
-            motivo_cancelamento: `Quantidade reduzida de ${existingCount} para ${targetCount} por reenvio de integração`,
-            updated_at: new Date(),
-          });
-          await trx('ativos').where({ id: ativoRow.id }).update({
-            deleted_at: new Date(),
-            updated_at: new Date(),
-          });
+          await this.cancelExcessCiclo(trx, buId, pendenteCiclo, ativoRow.id, existingCount, targetCount, escopoItemId, importId, actorId, ip, ua);
         }
       }
     }
 
     return { ativosCreated, ciclosCreated };
+  }
+
+  /**
+   * Cancela o ciclo PENDENTE excedente e exclui o ativo planejado (reenvio com
+   * quantidade menor), com trilha e evento como o cancelamento pela tela
+   * (`cancelamento_ciclo` + `ciclo.cancelado`) e trilha da exclusão do ativo —
+   * tudo pela transação do item. Antes o cancelamento não deixava rastro.
+   */
+  private static async cancelExcessCiclo(
+    trx: any,
+    buId: number,
+    ciclo: any,
+    ativoId: number,
+    existingCount: number,
+    targetCount: number,
+    escopoItemId: number,
+    importId: number,
+    actorId: number,
+    ip: string,
+    ua: string,
+  ): Promise<void> {
+    const now = new Date();
+    const motivo = `Quantidade reduzida de ${existingCount} para ${targetCount} por reenvio de integração`;
+
+    await trx('base_instalada_ciclos').where({ id: ciclo.id }).update({
+      status: 'CANCELADO',
+      situacao: 'ENCERRADO',
+      data_cancelamento: now,
+      motivo_cancelamento: motivo,
+      updated_at: now,
+    });
+    await trx('ativos').where({ id: ativoId }).update({
+      deleted_at: now,
+      updated_at: now,
+    });
+
+    await AuditService.logWith(trx, {
+      actorUserId: actorId,
+      businessUnitId: buId,
+      action: 'cancelamento_ciclo',
+      entity: 'base_instalada_ciclos',
+      recordId: ciclo.id,
+      result: 'SUCCESS',
+      ipAddress: ip,
+      userAgent: ua,
+      oldValues: { status: ciclo.status, situacao: ciclo.situacao },
+      newValues: { status: 'CANCELADO', situacao: 'ENCERRADO', motivo_cancelamento: motivo, origem: 'integracao', escopo_contratado_item_id: escopoItemId, integration_import_id: importId },
+    });
+    await AuditService.logWith(trx, {
+      actorUserId: actorId,
+      businessUnitId: buId,
+      action: 'exclusao_ativo_integracao',
+      entity: 'ativos',
+      recordId: ativoId,
+      result: 'SUCCESS',
+      ipAddress: ip,
+      userAgent: ua,
+      oldValues: { deleted_at: null },
+      newValues: { deleted_at: now.toISOString(), motivo, escopo_contratado_item_id: escopoItemId, integration_import_id: importId },
+    });
+
+    const cicloSnapshot = await EntitySnapshotService.getCicloSnapshot(ciclo.id, trx);
+    await DomainEventService.recordEvent({
+      eventType: 'ciclo.cancelado',
+      aggregateType: 'ciclo',
+      aggregateId: ciclo.id,
+      businessUnitId: buId,
+      clienteId: ciclo.cliente_id ?? null,
+      projetoId: ciclo.projeto_id ?? null,
+      contratoId: ciclo.contrato_id ?? null,
+      ativoId,
+      cicloId: ciclo.id,
+      localidadeId: ciclo.localidade_id ?? null,
+      actorUserId: actorId,
+      source: 'API',
+      payload: { ...cicloSnapshot, statusAnterior: ciclo.status, motivo, ativoExcluido: true, escopoItemId, importId },
+    }, trx);
   }
 
   // ── Create ativo planejado (sem número de série) ──────────────────────────────
@@ -1037,7 +1298,7 @@ export class IntegracaoEscopoService {
       origem_integracao: 'ESCOPO_CONTRATADO',
     });
 
-    AuditService.log({
+    await AuditService.logWith(trx, {
       actorUserId: actorId,
       action: 'criacao_ativo_integracao',
       entity: 'ativos',
@@ -1046,10 +1307,10 @@ export class IntegracaoEscopoService {
       ipAddress: ip,
       userAgent: ua,
       newValues: { business_unit_id: buId, descricao, modelo_id: modeloAtivoId, escopo_contratado_item_id: escopoItemId },
-    }).catch(() => {});
+    });
 
     const ativoSnapshot = await EntitySnapshotService.getAtivoSnapshot(ativoId, trx);
-    DomainEventService.recordEvent({
+    await DomainEventService.recordEvent({
       eventType: 'ativo.criado_pendente_por_integracao',
       aggregateType: 'ativo',
       aggregateId: ativoId,
@@ -1057,7 +1318,7 @@ export class IntegracaoEscopoService {
       actorUserId: actorId,
       source: 'API',
       payload: { ...ativoSnapshot, escopoItemId, importId, seq, total },
-    }).catch(() => {});
+    }, trx);
 
     return ativoId;
   }
@@ -1079,7 +1340,7 @@ export class IntegracaoEscopoService {
     ip: string,
     ua: string,
   ): Promise<number> {
-    const today = new Date().toISOString().substring(0, 10);
+    const today = todaySaoPaulo();
 
     const [cicloId] = await trx('base_instalada_ciclos').insert({
       business_unit_id: buId,
@@ -1099,10 +1360,10 @@ export class IntegracaoEscopoService {
       origem_integracao: 'ESCOPO_CONTRATADO',
     });
 
-    const cicloCodigo = `BI-${new Date().getFullYear()}-${String(cicloId).padStart(6, '0')}`;
+    const cicloCodigo = `BI-${cicloCodigoYear()}-${String(cicloId).padStart(6, '0')}`;
     await trx('base_instalada_ciclos').where({ id: cicloId }).update({ ciclo_codigo: cicloCodigo });
 
-    AuditService.log({
+    await AuditService.logWith(trx, {
       actorUserId: actorId,
       action: 'criacao_ciclo_integracao',
       entity: 'base_instalada_ciclos',
@@ -1111,10 +1372,10 @@ export class IntegracaoEscopoService {
       ipAddress: ip,
       userAgent: ua,
       newValues: { business_unit_id: buId, ativo_id: ativoId, status: 'PENDENTE', escopo_contratado_item_id: escopoItemId },
-    }).catch(() => {});
+    });
 
     const cicloSnapshot = await EntitySnapshotService.getCicloSnapshot(cicloId, trx);
-    DomainEventService.recordEvent({
+    await DomainEventService.recordEvent({
       eventType: 'ciclo.criado_pendente_por_integracao',
       aggregateType: 'ciclo',
       aggregateId: cicloId,
@@ -1122,7 +1383,7 @@ export class IntegracaoEscopoService {
       actorUserId: actorId,
       source: 'API',
       payload: { ...cicloSnapshot, escopoItemId, importId },
-    }).catch(() => {});
+    }, trx);
 
     return cicloId;
   }
@@ -1251,14 +1512,20 @@ export class IntegracaoEscopoService {
       dataInicio?: string;
       dataFim?: string;
     },
+    scope?: OperationalScope | null,
   ): Promise<any> {
-    const page = Math.max(params.page ?? 1, 1);
-    const pageSize = Math.min(params.pageSize ?? 20, 100);
-    const offset = (page - 1) * pageSize;
+    const { page, pageSize, offset } = resolveIntegracaoPagination(params.page, params.pageSize);
+
+    const allowed = restrictedProjectIds(scope);
+    if (allowed !== null && allowed.length === 0) {
+      return { data: [], total: 0, page, pageSize };
+    }
 
     const query = db('integration_imports as ii')
       .where('ii.business_unit_id', businessUnitId)
       .whereNull('ii.deleted_at');
+
+    if (allowed !== null) this.applyImportProjectScope(query, allowed);
 
     if (params.flowType) query.where('ii.flow_type', params.flowType);
     if (params.sourceSystem) query.where('ii.source_system', 'like', `%${params.sourceSystem}%`);
@@ -1286,9 +1553,42 @@ export class IntegracaoEscopoService {
     return { data, total, page, pageSize };
   }
 
+  // ── Escopo por projeto (acesso restrito) ──────────────────────────────────────
+
+  /**
+   * Importação visível ao acesso restrito: nenhum item dela pertence a projeto fora
+   * dos liberados (itens sem projeto — rejeitados na validação — não restringem).
+   * Mesma regra das outras listas: projeto liberado ou sem projeto. Antes o acesso
+   * restrito via as importações de todos os projetos da BU.
+   */
+  private static applyImportProjectScope(query: any, allowedProjectIds: number[], importIdColumn = 'ii.id'): void {
+    query.whereNotExists(function itemForaDoEscopo(this: any) {
+      this.select(db.raw('1'))
+        .from('escopo_contratado_itens as esc')
+        .whereRaw('esc.integration_import_id = ??', [importIdColumn])
+        .whereNull('esc.deleted_at')
+        .whereNotNull('esc.projeto_id')
+        .whereNotIn('esc.projeto_id', allowedProjectIds);
+    });
+  }
+
+  /** Detalhe/diagnóstico: 403 se a importação tem item de projeto não liberado (como o detalhe do contrato e do ciclo). */
+  private static async assertImportVisible(businessUnitId: number, importId: number, scope?: OperationalScope | null): Promise<void> {
+    const allowed = restrictedProjectIds(scope);
+    if (allowed === null) return;
+    if (allowed.length === 0) throw buildAppError(IMPORT_ACCESS_DENIED, 403);
+    const outside = await db('escopo_contratado_itens')
+      .where({ integration_import_id: importId, business_unit_id: businessUnitId })
+      .whereNull('deleted_at')
+      .whereNotNull('projeto_id')
+      .whereNotIn('projeto_id', allowed)
+      .first('id');
+    if (outside) throw buildAppError(IMPORT_ACCESS_DENIED, 403);
+  }
+
   // ── Get import by id ──────────────────────────────────────────────────────────
 
-  static async getImport(businessUnitId: number, importId: number): Promise<any> {
+  static async getImport(businessUnitId: number, importId: number, scope?: OperationalScope | null): Promise<any> {
     const record = await db('integration_imports as ii')
       .where({ 'ii.id': importId, 'ii.business_unit_id': businessUnitId })
       .whereNull('ii.deleted_at')
@@ -1300,7 +1600,8 @@ export class IntegracaoEscopoService {
       ])
       .first();
 
-    if (!record) throw buildAppError('Importação não encontrada.', 404);
+    if (!record) throw buildAppError(IMPORT_NOT_FOUND, 404);
+    await this.assertImportVisible(businessUnitId, importId, scope);
     return record;
   }
 
@@ -1320,10 +1621,14 @@ export class IntegracaoEscopoService {
       status?: string;
       search?: string;
     },
+    scope?: OperationalScope | null,
   ): Promise<any> {
-    const page = Math.max(params.page ?? 1, 1);
-    const pageSize = Math.min(params.pageSize ?? 20, 100);
-    const offset = (page - 1) * pageSize;
+    const { page, pageSize, offset } = resolveIntegracaoPagination(params.page, params.pageSize);
+
+    const allowed = restrictedProjectIds(scope);
+    if (allowed !== null && allowed.length === 0) {
+      return { data: [], total: 0, page, pageSize };
+    }
 
     const query = db('escopo_contratado_itens as ei')
       .leftJoin('clientes as cli', 'ei.cliente_id', 'cli.id')
@@ -1336,6 +1641,18 @@ export class IntegracaoEscopoService {
       .leftJoin('tecnologias as tec', 'ei.tecnologia_id', 'tec.id')
       .where('ei.business_unit_id', businessUnitId)
       .whereNull('ei.deleted_at');
+
+    if (allowed !== null) {
+      // Projeto liberado, ou item sem projeto (rejeitado) de importação visível.
+      const service = this;
+      query.where(function itemNoEscopo(this: any) {
+        this.whereIn('ei.projeto_id', allowed)
+          .orWhere(function itemSemProjeto(this: any) {
+            this.whereNull('ei.projeto_id');
+            service.applyImportProjectScope(this, allowed, 'ei.integration_import_id');
+          });
+      });
+    }
 
     if (params.importId) query.where('ei.integration_import_id', params.importId);
     if (params.clienteId) query.where('ei.cliente_id', params.clienteId);
@@ -1385,7 +1702,7 @@ export class IntegracaoEscopoService {
 
   // ── Diagnóstico de importação ─────────────────────────────────────────────────
 
-  static async getDiagnostico(businessUnitId: number, importId: number): Promise<any> {
+  static async getDiagnostico(businessUnitId: number, importId: number, scope?: OperationalScope | null): Promise<any> {
     const record = await db('integration_imports as ii')
       .where({ 'ii.id': importId, 'ii.business_unit_id': businessUnitId })
       .whereNull('ii.deleted_at')
@@ -1394,7 +1711,8 @@ export class IntegracaoEscopoService {
         'ii.requested_by'])
       .first();
 
-    if (!record) throw buildAppError('Importação não encontrada.', 404);
+    if (!record) throw buildAppError(IMPORT_NOT_FOUND, 404);
+    await this.assertImportVisible(businessUnitId, importId, scope);
 
     const itens = await db('escopo_contratado_itens as ei')
       .leftJoin('clientes as cli', 'ei.cliente_id', 'cli.id')
@@ -1480,13 +1798,18 @@ export class IntegracaoEscopoService {
     actorId: number,
     ip: string,
     ua: string,
+    scope?: OperationalScope | null,
   ): Promise<any> {
     const record = await db('integration_imports as ii')
       .where({ 'ii.id': importId, 'ii.business_unit_id': businessUnitId })
       .whereNull('ii.deleted_at')
       .first();
 
-    if (!record) throw buildAppError('Importação não encontrada.', 404);
+    if (!record) throw buildAppError(IMPORT_NOT_FOUND, 404);
+
+    // Mesmo escopo por projeto do detalhe/diagnóstico: acesso restrito não repara
+    // importação com itens de projetos que não vê.
+    await this.assertImportVisible(businessUnitId, importId, scope);
 
     // Only allow repair on imports with errors
     if (record.status === 'IGNORADO_POR_IDEMPOTENCIA') {
@@ -1517,9 +1840,14 @@ export class IntegracaoEscopoService {
 
       try {
         await db.transaction(async (trx: any) => {
-          const modelo = await trx('modelos_ativo').where({ id: item.modelo_ativo_id }).first();
-          if (!modelo) throw new Error(`Modelo ${item.modelo_ativo_id} não encontrado`);
+          // Modelo da BU da importação (antes: qualquer BU, até excluído).
+          const modelo = await trx('modelos_ativo')
+            .where({ id: item.modelo_ativo_id, business_unit_id: businessUnitId })
+            .whereNull('deleted_at')
+            .first();
+          if (!modelo) throw buildAppError(`Modelo ${item.modelo_ativo_id} não encontrado`, 400);
 
+          let created = 0;
           for (let seq = existingCount + 1; seq <= target; seq++) {
             const seqLabel = `${String(seq).padStart(3, '0')}/${String(target).padStart(3, '0')}`;
             const descricao = `Ativo pendente - ${modelo.nome} - reparo - ${seqLabel}`;
@@ -1537,7 +1865,7 @@ export class IntegracaoEscopoService {
               origem_integracao: 'ESCOPO_CONTRATADO',
             });
 
-            const today = new Date().toISOString().substring(0, 10);
+            const today = todaySaoPaulo();
             const [cicloId] = await trx('base_instalada_ciclos').insert({
               business_unit_id: businessUnitId,
               ativo_id: ativoId,
@@ -1556,11 +1884,52 @@ export class IntegracaoEscopoService {
               origem_integracao: 'ESCOPO_CONTRATADO',
             });
 
-            const cicloCodigo = `BI-${new Date().getFullYear()}-${String(cicloId).padStart(6, '0')}`;
+            const cicloCodigo = `BI-${cicloCodigoYear()}-${String(cicloId).padStart(6, '0')}`;
             await trx('base_instalada_ciclos').where({ id: cicloId }).update({ ciclo_codigo: cicloCodigo });
 
-            AuditService.log({ actorUserId: actorId, action: 'criacao_ativo_integracao', entity: 'ativos', recordId: ativoId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { descricao, reparo: true } }).catch(() => {});
-            AuditService.log({ actorUserId: actorId, action: 'criacao_ciclo_integracao', entity: 'base_instalada_ciclos', recordId: cicloId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { status: 'PENDENTE', reparo: true } }).catch(() => {});
+            // Trilha e eventos pela transação do reparo, como no recebimento (antes o
+            // reparo não gravava os eventos *.criado_pendente_por_integracao).
+            await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_ativo_integracao', entity: 'ativos', recordId: ativoId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { descricao, reparo: true } });
+            await AuditService.logWith(trx, { actorUserId: actorId, action: 'criacao_ciclo_integracao', entity: 'base_instalada_ciclos', recordId: cicloId, result: 'SUCCESS', ipAddress: ip, userAgent: ua, newValues: { status: 'PENDENTE', reparo: true } });
+
+            const ativoSnapshot = await EntitySnapshotService.getAtivoSnapshot(ativoId, trx);
+            await DomainEventService.recordEvent({
+              eventType: 'ativo.criado_pendente_por_integracao',
+              aggregateType: 'ativo',
+              aggregateId: ativoId,
+              businessUnitId,
+              actorUserId: actorId,
+              source: 'API',
+              payload: { ...ativoSnapshot, escopoItemId: item.id, importId, seq, total: target, reparo: true },
+            }, trx);
+
+            const cicloSnapshot = await EntitySnapshotService.getCicloSnapshot(cicloId, trx);
+            await DomainEventService.recordEvent({
+              eventType: 'ciclo.criado_pendente_por_integracao',
+              aggregateType: 'ciclo',
+              aggregateId: cicloId,
+              businessUnitId,
+              actorUserId: actorId,
+              source: 'API',
+              payload: { ...cicloSnapshot, escopoItemId: item.id, importId, reparo: true },
+            }, trx);
+            created++;
+          }
+
+          if (created > 0) {
+            await DomainEventService.recordEvent({
+              eventType: 'integracao.escopo_contratado_ciclos_pendentes_criados',
+              aggregateType: 'escopo_item',
+              aggregateId: item.id,
+              businessUnitId,
+              actorUserId: actorId,
+              source: 'API',
+              payload: {
+                importId, itemId: item.id, clienteId: item.cliente_id, projetoId: item.projeto_id,
+                localidadeId: item.localidade_id, modeloAtivoId: item.modelo_ativo_id,
+                ciclosCreated: created, ativosCreated: created, reparo: true,
+              },
+            }, trx);
           }
 
           await trx('escopo_contratado_itens').where({ id: item.id }).update({
@@ -1572,7 +1941,7 @@ export class IntegracaoEscopoService {
         });
         reparados++;
       } catch (err: any) {
-        erros.push(`Item ${item.external_item_id ?? item.id}: ${err.message}`);
+        erros.push(`Item ${item.external_item_id ?? item.id}: ${itemFailureMessage(err, REPARO_ITEM_UNEXPECTED_ERROR)}`);
       }
     }
 

@@ -1,11 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Search, RefreshCw, Eye, Activity } from 'lucide-react';
-import { Pagination } from '../components/ui/Pagination';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Activity, Eye, RefreshCw, Search, ShieldOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonTable } from '../components/ui/SkeletonTable';
 import { AppDrawer } from '../components/AppDrawer';
-import api from '../services/api';
+import {
+  Badge, Button, DataTable, EmptyState, ErrorState, Field, IconButton, Input, PageHeader, Pagination, Select, StatusBadge,
+} from '../components/ui';
+import type { DataTableColumn } from '../components/ui';
+import { domainEventsService } from '../services/domainEventsService';
 import { formatSanitizedJson, sanitizeDisplayData } from '../utils/security';
+import { formatDateTimeSeconds } from '../utils/format';
+import { ORIGEM_LABELS, enumLabel, enumOptions } from '../utils/enumLabels';
+import { statusOptions } from '../utils/statusRegistry';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 function useCanRead(mod: string) {
   const { permissions } = useAuth();
@@ -41,17 +48,35 @@ interface DomainEventDetail extends DomainEvent {
   error_message: string | null;
 }
 
-function fmtDt(iso: string | null | undefined) {
-  if (!iso) return '—';
-  return new Date(iso).toLocaleString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-}
+// ─── Rótulos (D-16 / UX-037: interface em pt-BR; o código fica no detalhe) ───
+
+const ENTIDADE_LABELS: Record<string, string> = {
+  ciclo: 'Ciclo',
+  ativo: 'Ativo',
+  contrato: 'Contrato',
+  localidade: 'Localidade',
+  usuario: 'Usuário',
+  cliente: 'Cliente',
+  projeto: 'Projeto',
+};
+
+const AUTOR_LABELS: Record<string, string> = {
+  USER: 'Usuário',
+  INTEGRATION: 'Integração',
+  SYSTEM: 'Sistema',
+};
+
+// IGNORED ainda não está no registro de status: rótulo local até ser incluído.
+const EVENT_STATUS_OPTIONS = [
+  ...statusOptions('eventoDominio', ['RECORDED', 'PROCESSED']),
+  { value: 'IGNORED', label: 'Ignorado' },
+  ...statusOptions('eventoDominio', ['ERROR']),
+];
+
+const ENTIDADE_OPTIONS = enumOptions(ENTIDADE_LABELS);
+
+const EventStatusBadge: React.FC<{ status: string }> = ({ status }) =>
+  status === 'IGNORED' ? <Badge tone="neutral">Ignorado</Badge> : <StatusBadge domain="eventoDominio" status={status} />;
 
 function parseMetadata(raw: string | null | undefined) {
   if (!raw) return null;
@@ -62,6 +87,15 @@ function parseMetadata(raw: string | null | undefined) {
   }
 }
 
+const DetailItem: React.FC<{ label: string; children: React.ReactNode; mono?: boolean }> = ({ label, children, mono }) => (
+  <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+    <dt className="text-xs font-medium text-slate-600">{label}</dt>
+    <dd className={`mt-0.5 break-words text-sm font-medium text-slate-900 ${mono ? 'font-mono' : ''}`}>{children}</dd>
+  </div>
+);
+
+const PAGE_SIZE = 20;
+
 export const EventosDominio: React.FC = () => {
   const { activeBU } = useAuth();
   const canRead = useCanRead('eventos_dominio');
@@ -69,42 +103,46 @@ export const EventosDominio: React.FC = () => {
   const [items, setItems] = useState<DomainEvent[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const pageSize = 20;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [filterType, setFilterType] = useState('');
   const [filterAgg, setFilterAgg] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const debouncedType = useDebouncedValue(filterType);
 
   const [detail, setDetail] = useState<DomainEventDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  const [detailId, setDetailId] = useState<number | null>(null);
 
   const buId = activeBU?.business_unit_id;
+  const requestSeq = useRef(0);
 
   const load = useCallback(async () => {
     if (!buId || !canRead) return;
+    const seq = ++requestSeq.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get('/v1/domain-events', {
-        params: {
+      const res = await domainEventsService.list({
           page,
-          pageSize,
-          eventType: filterType || undefined,
+          pageSize: PAGE_SIZE,
+          eventType: debouncedType || undefined,
           aggregateType: filterAgg || undefined,
           status: filterStatus || undefined,
-        },
       });
+      if (seq !== requestSeq.current) return; // resposta antiga
       setItems(res.data?.data?.data ?? []);
       setTotal(res.data?.data?.total ?? 0);
     } catch {
-      setError('Erro ao carregar eventos.');
+      if (seq !== requestSeq.current) return;
+      setError('Verifique sua conexão e tente novamente.');
     } finally {
-      setLoading(false);
+      if (seq === requestSeq.current) setLoading(false);
     }
-  }, [buId, canRead, page, filterType, filterAgg, filterStatus]);
+  }, [buId, canRead, page, debouncedType, filterAgg, filterStatus]);
 
   useEffect(() => {
     load();
@@ -112,215 +150,225 @@ export const EventosDominio: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [buId, filterType, filterAgg, filterStatus]);
+  }, [buId, debouncedType, filterAgg, filterStatus]);
 
   const openDetail = async (id: number) => {
+    setDetailId(id);
     setDetailOpen(true);
     setDetailLoading(true);
+    setDetailError(false);
     setDetail(null);
     try {
-      const res = await api.get(`/v1/domain-events/${id}`);
+      const res = await domainEventsService.getById(id);
       setDetail(res.data?.data ?? null);
     } catch {
       setDetail(null);
+      setDetailError(true);
     } finally {
       setDetailLoading(false);
     }
   };
 
+  const hasFilters = !!(filterType || filterAgg || filterStatus);
+  const clearFilters = () => {
+    setFilterType('');
+    setFilterAgg('');
+    setFilterStatus('');
+  };
+
   if (!canRead) {
     return (
-      <div className="flex flex-col items-center justify-center py-20 bg-white rounded-xl border border-border">
-        <Activity className="w-10 h-10 text-muted-foreground/40 mb-3" />
-        <p className="text-sm font-semibold">Acesso negado</p>
-        <p className="text-xs text-muted-foreground mt-1">Permissão <strong>eventos_dominio.read</strong> necessária.</p>
+      <div className="space-y-5">
+        <PageHeader title="Eventos de Domínio" />
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <EmptyState
+            icon={<ShieldOff className="h-6 w-6" />}
+            title="Acesso negado"
+            description="Seu perfil não tem permissão para ver os eventos de domínio. Solicite ao administrador."
+          />
+        </div>
       </div>
     );
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-
-  const statusColor = (value: string) => {
-    if (value === 'RECORDED') return 'bg-blue-100 text-blue-700';
-    if (value === 'PROCESSED') return 'bg-green-100 text-green-700';
-    if (value === 'ERROR') return 'bg-red-100 text-red-700';
-    return 'bg-slate-100 text-slate-600';
-  };
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const detailMetadata = parseMetadata(detail?.metadata_json);
   const requestId = detailMetadata?.requestId || '—';
   const correlationId = detail?.correlation_id || detailMetadata?.correlationId || '—';
+
+  const columns: DataTableColumn<DomainEvent>[] = [
+    {
+      id: 'tipo',
+      header: 'Tipo do evento',
+      cell: ev => <span className="font-mono text-sm font-medium text-slate-900">{ev.event_type}</span>,
+    },
+    {
+      id: 'entidade',
+      header: 'Entidade',
+      cell: ev => (
+        <span className="text-sm text-slate-700">
+          <span className="font-medium">{enumLabel(ENTIDADE_LABELS, ev.aggregate_type)}</span>
+          {ev.aggregate_id && <span className="ml-1 text-slate-600">#{ev.aggregate_id}</span>}
+        </span>
+      ),
+    },
+    { id: 'origem', header: 'Origem', cell: ev => <span className="text-sm text-slate-700">{enumLabel(ORIGEM_LABELS, ev.source)}</span> },
+    { id: 'ocorrido', header: 'Ocorrido em', numeric: true, align: 'left', cell: ev => <span className="whitespace-nowrap text-sm text-slate-700">{formatDateTimeSeconds(ev.occurred_at)}</span> },
+    { id: 'status', header: 'Status', cell: ev => <EventStatusBadge status={ev.status} /> },
+    {
+      id: 'acoes',
+      header: 'Ações',
+      actions: true,
+      cell: ev => (
+        <IconButton
+          label={`Ver evento ${ev.event_type} (#${ev.id})`}
+          icon={<Eye />}
+          onClick={() => openDetail(ev.id)}
+        />
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-5">
       <AppDrawer
         open={detailOpen}
         onClose={() => setDetailOpen(false)}
-        title="Detalhe do Evento"
+        title="Detalhe do evento"
         size="lg"
-        footer={<button onClick={() => setDetailOpen(false)} className="px-4 py-2 text-xs font-semibold border border-border rounded-lg hover:bg-slate-50">Fechar</button>}
+        footer={<Button variant="secondary" onClick={() => setDetailOpen(false)}>Fechar</Button>}
       >
         {detailLoading ? (
           <SkeletonTable rows={4} columns={3} compact className="border-0 shadow-none" />
+        ) : detailError ? (
+          <ErrorState compact title="Não foi possível carregar o evento." onRetry={detailId !== null ? () => openDetail(detailId) : undefined} />
         ) : !detail ? (
-          <p className="text-sm text-center py-8 text-muted-foreground">Evento não encontrado.</p>
+          <p className="py-8 text-center text-sm text-slate-600">Evento não encontrado.</p>
         ) : (
           <div className="space-y-4 text-sm">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-[#f8fafc] rounded-lg p-2.5 border border-slate-100">
-                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">Request ID</p>
-                <p className="text-xs font-medium text-foreground truncate mt-0.5">{requestId}</p>
-              </div>
-              <div className="bg-[#f8fafc] rounded-lg p-2.5 border border-slate-100">
-                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">Correlation ID</p>
-                <p className="text-xs font-medium text-foreground truncate mt-0.5">{correlationId}</p>
-              </div>
-            </div>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DetailItem label="ID da requisição" mono>{requestId}</DetailItem>
+              <DetailItem label="ID de correlação" mono>{correlationId}</DetailItem>
+            </dl>
 
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                ['Tipo', detail.event_type],
-                ['Entidade', `${detail.aggregate_type} #${detail.aggregate_id ?? '—'}`],
-                ['Status', detail.status],
-                ['Origem', detail.source],
-                ['Actor', `${detail.actor_type} #${detail.actor_user_id ?? '—'}`],
-                ['Ocorrido em', fmtDt(detail.occurred_at)],
-                ['Registrado em', fmtDt(detail.created_at)],
-                ['Event ID', detail.event_id],
-              ].map(([label, value]) => (
-                <div key={label} className="bg-[#f8fafc] rounded-lg p-2.5 border border-slate-100">
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">{label}</p>
-                  <p className="text-xs font-medium text-foreground truncate mt-0.5">{value}</p>
-                </div>
-              ))}
-            </div>
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <DetailItem label="Tipo do evento" mono>{detail.event_type}</DetailItem>
+              <DetailItem label="Entidade">
+                {enumLabel(ENTIDADE_LABELS, detail.aggregate_type)} #{detail.aggregate_id ?? '—'}
+                <span className="ml-1 font-mono text-xs text-slate-600">({detail.aggregate_type})</span>
+              </DetailItem>
+              <DetailItem label="Status">
+                <EventStatusBadge status={detail.status} />
+                <span className="ml-2 font-mono text-xs text-slate-600">{detail.status}</span>
+              </DetailItem>
+              <DetailItem label="Origem">
+                {enumLabel(ORIGEM_LABELS, detail.source)}
+                <span className="ml-1 font-mono text-xs text-slate-600">({detail.source})</span>
+              </DetailItem>
+              <DetailItem label="Autor">{enumLabel(AUTOR_LABELS, detail.actor_type)} #{detail.actor_user_id ?? '—'}</DetailItem>
+              <DetailItem label="Ocorrido em">{formatDateTimeSeconds(detail.occurred_at)}</DetailItem>
+              <DetailItem label="Registrado em">{formatDateTimeSeconds(detail.created_at)}</DetailItem>
+              <DetailItem label="ID do evento" mono>{detail.event_id}</DetailItem>
+            </dl>
 
             <div>
-              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide mb-1.5">Payload</p>
-              <pre className="bg-slate-900 text-green-400 text-[10px] p-3 rounded-lg overflow-auto max-h-48 font-mono">
+              <p className="mb-1.5 text-xs font-medium text-slate-600">Conteúdo do evento (payload)</p>
+              <pre className="max-h-48 overflow-auto rounded-lg bg-ink p-3 font-mono text-xs text-ink-foreground">
                 {formatSanitizedJson(detail.payload_json || '{}')}
               </pre>
             </div>
 
             {detail.metadata_json && detail.metadata_json !== '{}' && (
               <div>
-                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide mb-1.5">Metadata</p>
-                <pre className="bg-slate-900 text-blue-300 text-[10px] p-3 rounded-lg overflow-auto max-h-32 font-mono">
+                <p className="mb-1.5 text-xs font-medium text-slate-600">Metadados</p>
+                <pre className="max-h-32 overflow-auto rounded-lg bg-ink p-3 font-mono text-xs text-ink-foreground">
                   {formatSanitizedJson(detail.metadata_json)}
                 </pre>
               </div>
             )}
 
             {detail.error_message && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-danger">{detail.error_message}</div>
+              <div className="rounded-lg border border-danger-border bg-danger-bg p-3 text-sm text-danger-fg">
+                <p className="mb-0.5 text-xs font-semibold">Erro no processamento</p>
+                {detail.error_message}
+              </div>
             )}
           </div>
         )}
       </AppDrawer>
 
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <Activity className="w-5 h-5 text-primary" />
-          <div>
-            <h1 className="text-xl font-bold text-slate-800">Eventos de Domínio</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Registro estruturado de acontecimentos do negócio</p>
-          </div>
-        </div>
-        <button onClick={load} title="Atualizar" className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-slate-100">
-          <RefreshCw className="w-4 h-4" />
-        </button>
-      </div>
+      <PageHeader
+        title="Eventos de Domínio"
+        description="Registro estruturado dos acontecimentos do negócio (criações, alterações e mudanças de status)."
+        actions={
+          <Button variant="secondary" onClick={load} loading={loading && items.length > 0} leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}>
+            Atualizar
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="relative">
-          <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            placeholder="Tipo de evento (ex: ciclo.criado)"
-            className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 placeholder:text-slate-400"
-          />
-        </div>
-        <select
-          value={filterAgg}
-          onChange={(e) => setFilterAgg(e.target.value)}
-          className="px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 text-slate-700"
-        >
-          <option value="">Todas as entidades</option>
-          {['ciclo', 'ativo', 'contrato', 'localidade', 'usuario', 'cliente', 'projeto'].map((value) => (
-            <option key={value} value={value}>{value}</option>
-          ))}
-        </select>
-        <select
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value)}
-          className="px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 text-slate-700"
-        >
-          <option value="">Todos os status</option>
-          {['RECORDED', 'PROCESSED', 'IGNORED', 'ERROR'].map((value) => (
-            <option key={value} value={value}>{value}</option>
-          ))}
-        </select>
-      </div>
-
-      <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
-        {loading ? (
-          <SkeletonTable rows={8} columns={5} className="border-0 rounded-none shadow-none" />
-        ) : error ? (
-          <div className="p-8 text-center text-sm text-danger">{error}</div>
-        ) : items.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16">
-            <Activity className="w-10 h-10 text-muted-foreground/30 mb-3" />
-            <p className="text-sm font-semibold text-foreground">Nenhum evento encontrado.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-border bg-slate-50">
-                <tr>
-                  <th className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tipo do Evento</th>
-                  <th className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Entidade</th>
-                  <th className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Origem</th>
-                  <th className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Ocorrido em</th>
-                  <th className="px-4 py-3 text-left text-[10px] font-bold text-slate-500 uppercase tracking-wider">Status</th>
-                  <th className="px-4 py-3 text-right text-[10px] font-bold text-slate-500 uppercase tracking-wider">Ver</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {items.map((ev) => (
-                  <tr key={ev.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-4 py-3">
-                      <p className="font-mono text-xs font-semibold text-primary">{ev.event_type}</p>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <span className="font-medium">{ev.aggregate_type}</span>
-                      {ev.aggregate_id && <span className="text-muted-foreground ml-1">#{ev.aggregate_id}</span>}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="text-[10px] font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">{ev.source}</span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{fmtDt(ev.occurred_at)}</td>
-                    <td className="px-4 py-3">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${statusColor(ev.status)}`}>{ev.status}</span>
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => openDetail(ev.id)}
-                        className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-md transition"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="Tipo de evento">
+          {(p) => (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+              <Input
+                {...p}
+                type="search"
+                value={filterType}
+                onChange={(e) => setFilterType(e.target.value)}
+                placeholder="ex.: ciclo.criado"
+                className="pl-9"
+              />
+            </div>
+          )}
+        </Field>
+        <Field label="Entidade">
+          <Select placeholder="Todas as entidades" options={ENTIDADE_OPTIONS} value={filterAgg} onChange={(e) => setFilterAgg(e.target.value)} />
+        </Field>
+        <Field label="Status">
+          <Select placeholder="Todos os status" options={EVENT_STATUS_OPTIONS} value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} />
+        </Field>
+        {hasFilters && (
+          <div className="flex items-end">
+            <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button>
           </div>
         )}
       </div>
 
-      <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} showGoTo className="mt-2" />
+      {error ? (
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <ErrorState title="Não foi possível carregar os eventos." description={error} onRetry={load} retrying={loading} />
+        </div>
+      ) : (
+        <DataTable
+          caption="Lista de eventos de domínio"
+          data={items}
+          columns={columns}
+          getRowId={ev => String(ev.id)}
+          loading={loading && items.length === 0}
+          busy={loading && items.length > 0}
+          emptyState={
+            <EmptyState
+              icon={<Activity className="h-6 w-6" />}
+              title={hasFilters ? 'Nenhum evento encontrado para os filtros aplicados.' : 'Nenhum evento encontrado.'}
+              action={hasFilters && <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button>}
+            />
+          }
+        />
+      )}
+
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        pageSize={PAGE_SIZE}
+        onPageChange={setPage}
+        showGoTo
+        itemLabel={{ singular: 'evento', plural: 'eventos' }}
+        className="mt-2"
+      />
     </div>
   );
 };

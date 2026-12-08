@@ -4,7 +4,14 @@ import type {
   ListDeliveriesParams,
   WebhookDeliveryRow,
   WebhookDeliveryAttemptRow,
+  WebhookDeliveryStatus,
 } from '../types/webhook.types';
+
+const REPROCESSABLE_STATUSES: WebhookDeliveryStatus[] = ['FAILED', 'DEAD_LETTER'];
+const CANCELABLE_STATUSES: WebhookDeliveryStatus[] = ['PENDING', 'RETRY_SCHEDULED'];
+
+export const WEBHOOK_STUCK_IN_FLIGHT_MESSAGE =
+  'Envio interrompido: a entrega ficou em IN_FLIGHT além do limite (queda do processo durante o envio) e foi reagendada.';
 
 export class WebhookDeliveryService {
   // ── Create idempotent ─────────────────────────────────────────────────────────
@@ -88,14 +95,19 @@ export class WebhookDeliveryService {
 
     if (!delivery) return null;
 
+    // Ordem de gravação (id): depois de um reprocessamento a numeração recomeça em 1
+    // (a contagem é zerada) e as tentativas novas ficam depois das antigas.
     const attempts: WebhookDeliveryAttemptRow[] = await db('webhook_delivery_attempts')
       .where({ delivery_id: id })
-      .orderBy('attempt_number', 'asc');
+      .orderBy('id', 'asc');
 
     return { ...delivery, attempts };
   }
 
   // ── Reprocess: FAILED or DEAD_LETTER → PENDING ───────────────────────────────
+  // Zera a contagem de tentativas: o reprocessamento manual ganha de novo todas as
+  // `max_retries` (antes uma entrega em DEAD_LETTER ganhava uma tentativa só). A troca é
+  // condicional à situação: se o despachante mexeu nela no meio, responde como não encontrada.
 
   static async reprocess(id: number, businessUnitId: number): Promise<boolean> {
     const delivery: WebhookDeliveryRow | undefined = await db('webhook_deliveries')
@@ -103,18 +115,24 @@ export class WebhookDeliveryService {
       .first();
 
     if (!delivery) return false;
-    if (!['FAILED', 'DEAD_LETTER'].includes(delivery.status)) return false;
+    if (!REPROCESSABLE_STATUSES.includes(delivery.status)) return false;
 
-    await db('webhook_deliveries').where({ id }).update({
-      status:        'PENDING',
-      next_retry_at: null,
-      last_error:    null,
-    });
+    const updated = await db('webhook_deliveries')
+      .where({ id, business_unit_id: businessUnitId })
+      .whereIn('status', REPROCESSABLE_STATUSES)
+      .update({
+        status:         'PENDING',
+        attempts_count: 0,
+        next_retry_at:  null,
+        last_error:     null,
+        updated_at:     new Date(),
+      });
 
-    return true;
+    return Number(updated) === 1;
   }
 
   // ── Cancel: PENDING or RETRY_SCHEDULED → CANCELED ────────────────────────────
+  // Condicional à situação (o despachante pode ter reservado a entrega entre a leitura e a gravação).
 
   static async cancel(id: number, businessUnitId: number): Promise<boolean> {
     const delivery: WebhookDeliveryRow | undefined = await db('webhook_deliveries')
@@ -122,17 +140,64 @@ export class WebhookDeliveryService {
       .first();
 
     if (!delivery) return false;
-    if (!['PENDING', 'RETRY_SCHEDULED'].includes(delivery.status)) return false;
+    if (!CANCELABLE_STATUSES.includes(delivery.status)) return false;
 
-    await db('webhook_deliveries').where({ id }).update({ status: 'CANCELED' });
+    const updated = await db('webhook_deliveries')
+      .where({ id, business_unit_id: businessUnitId })
+      .whereIn('status', CANCELABLE_STATUSES)
+      .update({ status: 'CANCELED' });
 
-    return true;
+    return Number(updated) === 1;
   }
 
   // ── Internal status helpers used by dispatcher ────────────────────────────────
 
-  static async markInFlight(id: number): Promise<void> {
-    await db('webhook_deliveries').where({ id }).update({ status: 'IN_FLIGHT' });
+  /**
+   * Reserva atômica para envio — o mesmo protocolo do .NET (ADR-025):
+   * `UPDATE webhook_deliveries SET status = 'IN_FLIGHT' WHERE id = ? AND (status = 'PENDING'
+   * OR (status = 'RETRY_SCHEDULED' AND next_retry_at <= agora))` + linhas afetadas. No MySQL o
+   * UPDATE trava a linha e o segundo despachante reavalia a condição e afeta 0 linhas: dois
+   * processos Node, ou Node e .NET sobre o mesmo banco, nunca enviam a mesma entrega.
+   * `updated_at` marca a reserva (recuperação de entrega presa — `recoverStuckInFlight`).
+   * Devolve false quando outro despachante pegou antes.
+   */
+  static async markInFlight(id: number, now: Date = new Date()): Promise<boolean> {
+    const updated = await db('webhook_deliveries')
+      .where({ id })
+      .andWhere(function () {
+        this.where({ status: 'PENDING' }).orWhere(function () {
+          this.where({ status: 'RETRY_SCHEDULED' }).andWhere('next_retry_at', '<=', now);
+        });
+      })
+      .update({ status: 'IN_FLIGHT', updated_at: now });
+    return Number(updated) === 1;
+  }
+
+  /**
+   * Entregas IN_FLIGHT reservadas antes de `cutoff` (o processo caiu no meio do envio) voltam
+   * para RETRY_SCHEDULED, vencidas agora. Antes ficavam IN_FLIGHT para sempre (nem o
+   * despachante nem reprocessar/cancelar as pegavam). Devolve quantas foram recuperadas.
+   */
+  static async recoverStuckInFlight(cutoff: Date, now: Date = new Date()): Promise<number> {
+    const recovered = await db('webhook_deliveries')
+      .where({ status: 'IN_FLIGHT' })
+      .andWhere('updated_at', '<', cutoff)
+      .update({
+        status:        'RETRY_SCHEDULED',
+        next_retry_at: now,
+        last_error:    WEBHOOK_STUCK_IN_FLIGHT_MESSAGE,
+        updated_at:    now,
+      });
+    return Number(recovered) || 0;
+  }
+
+  /** Cancelada sem envio (ex.: assinatura inativada com a entrega já na fila), com o motivo. */
+  static async markCanceled(id: number, attemptsCount: number, reason: string): Promise<void> {
+    await db('webhook_deliveries').where({ id }).update({
+      status:         'CANCELED',
+      attempts_count: attemptsCount,
+      last_error:     reason,
+    });
   }
 
   static async markDelivered(id: number, attemptsCount: number): Promise<void> {

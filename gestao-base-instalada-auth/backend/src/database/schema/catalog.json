@@ -1,0 +1,1419 @@
+{
+  "formatVersion": 1,
+  "meta": {
+    "generatedAt": "2026-11-26T19:13:58.205Z",
+    "generatedBy": "npm run db:schema:snapshot",
+    "source": {"client": "mysql", "serverVersion": "8.4.8", "database": "base_instalada_auth", "charset": "utf8mb4", "collation": "utf8mb4_0900_ai_ci"}
+  },
+  "summary": {"tables": 41, "columns": 538, "foreignKeys": 56, "indexes": 251, "uniqueIndexes": 31, "checks": 4, "migrations": 36},
+  "migrations": [
+    "20260525123900_create_initial_schema.ts",
+    "20260525180009_add_cargo_dept_to_users.ts",
+    "20260526120000_add_ldap_permission_module.ts",
+    "20260528170000_create_operational_foundation.ts",
+    "20260528173000_harden_existing_relations.ts",
+    "20260601000000_add_performance_indexes.ts",
+    "20260603000000_create_user_favorites.ts",
+    "20260604000000_create_localidades.ts",
+    "20260604000001_add_localidade_to_ciclos.ts",
+    "20260605000000_create_domain_events.ts",
+    "20260608100000_create_filiais.ts",
+    "20260608100001_add_fiscal_fields_to_ciclos.ts",
+    "20260608100002_create_attachments.ts",
+    "20260609200000_add_product_identifiers.ts",
+    "20260609220000_add_xml_nf_to_ciclos.ts",
+    "20260609240000_c4_ciclo_state_machine.ts",
+    "20260609260000_fix_admin_permissions.ts",
+    "20260609270000_roles_bigint.ts",
+    "20260609280000_add_nf_devolucao_to_ciclos.ts",
+    "20260612000000_add_numero_serie_logico_to_ativos.ts",
+    "20260615000000_create_integration_tables.ts",
+    "20260615120000_add_integration_fields_to_ativos_ciclos.ts",
+    "20260616000000_add_codigo_terceiros_to_localidades.ts",
+    "20260616200000_add_schema_version_to_domain_events.ts",
+    "20260616210000_create_webhook_subscriptions.ts",
+    "20260616220000_create_webhook_deliveries.ts",
+    "20260616230000_create_webhook_delivery_attempts.ts",
+    "20260617000000_add_bu_to_audit_logs.ts",
+    "20260617200000_convert_datetimes_utc_to_sp.ts",
+    "20260618000000_security_hardening_operational.ts",
+    "20260619000000_p3_bu_composite_indexes.ts",
+    "20261126000000_create_user_interface_preferences.ts",
+    "20261127000000_create_user_table_preferences_and_saved_filters.ts",
+    "20261127050000_add_version_for_optimistic_concurrency.ts",
+    "20261127100000_add_must_change_password_to_users.ts",
+    "20261127150000_data_fix_refresh_tokens_and_filiais_cnpj.ts"
+  ],
+  "tables": [
+    {
+      "name": "approval_requests",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "status", "type": "enum", "values": ["PENDENTE", "APROVADO", "REJEITADO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "PENDENTE"}, "autoIncrement": false, "comment": null, "nativeType": "enum('PENDENTE','APROVADO','REJEITADO')"},
+        {"name": "requested_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "actioned_by", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "actioned_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "rejection_reason", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"}
+      ],
+      "indexes": [
+        {"name": "approval_requests_actioned_by_foreign", "unique": false, "columns": ["actioned_by"]},
+        {"name": "approval_requests_user_id_foreign", "unique": false, "columns": ["user_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "approval_requests_actioned_by_foreign", "columns": ["actioned_by"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "approval_requests_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "approval_tokens",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "request_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "token", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "expires_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "used_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "approval_tokens_request_id_foreign", "unique": false, "columns": ["request_id"]},
+        {"name": "approval_tokens_token_unique", "unique": true, "columns": ["token"]}
+      ],
+      "foreignKeys": [
+        {"name": "approval_tokens_request_id_foreign", "columns": ["request_id"], "referencedTable": "approval_requests", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "ativos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "codigo_terceiros", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "descricao", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "numero_serie", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "numero_serie_logico", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "patrimonio", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "fabricante_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "tecnologia_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "modelo_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "tipo_ativo_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "BAIXADO", "INATIVO", "EM_MANUTENCAO", "DESCARTADO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','BAIXADO','INATIVO','EM_MANUTENCAO','DESCARTADO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "escopo_contratado_item_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "integration_import_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "origem_integracao", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "ativos_fabricante_id_foreign", "unique": false, "columns": ["fabricante_id"]},
+        {"name": "ativos_modelo_id_foreign", "unique": false, "columns": ["modelo_id"]},
+        {"name": "ativos_tecnologia_id_foreign", "unique": false, "columns": ["tecnologia_id"]},
+        {"name": "ativos_tipo_ativo_id_foreign", "unique": false, "columns": ["tipo_ativo_id"]},
+        {"name": "idx_ativos_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_ativos_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_ativos_bu_created_at", "unique": false, "columns": ["business_unit_id", "created_at"]},
+        {"name": "idx_ativos_bu_modelo", "unique": false, "columns": ["business_unit_id", "modelo_id"]},
+        {"name": "idx_ativos_bu_numero_serie", "unique": false, "columns": ["business_unit_id", "numero_serie"]},
+        {"name": "idx_ativos_bu_numero_serie_logico", "unique": false, "columns": ["business_unit_id", "numero_serie_logico"]},
+        {"name": "idx_ativos_bu_patrimonio", "unique": false, "columns": ["business_unit_id", "patrimonio"]},
+        {"name": "idx_ativos_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_ativos_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_ativos_descricao", "unique": false, "columns": ["descricao"], "prefixLengths": {"descricao": 100}},
+        {"name": "idx_ativos_escopo_item", "unique": false, "columns": ["business_unit_id", "escopo_contratado_item_id"]},
+        {"name": "idx_ativos_numero_serie", "unique": false, "columns": ["numero_serie"]},
+        {"name": "idx_ativos_numero_serie_logico", "unique": false, "columns": ["numero_serie_logico"]},
+        {"name": "idx_ativos_patrimonio", "unique": false, "columns": ["patrimonio"]},
+        {"name": "idx_ativos_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_ativos_bu_numero_serie_active", "unique": true, "columns": ["business_unit_id", "numero_serie", "active_unique_key"]},
+        {"name": "ux_ativos_bu_patrimonio_active", "unique": true, "columns": ["business_unit_id", "patrimonio", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "ativos_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "ativos_fabricante_id_foreign", "columns": ["fabricante_id"], "referencedTable": "fabricantes", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "ativos_modelo_id_foreign", "columns": ["modelo_id"], "referencedTable": "modelos_ativo", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "ativos_tecnologia_id_foreign", "columns": ["tecnologia_id"], "referencedTable": "tecnologias", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "ativos_tipo_ativo_id_foreign", "columns": ["tipo_ativo_id"], "referencedTable": "tipos_ativo", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "attachments",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "entity_type", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "entity_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "category", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "file_name", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "original_file_name", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "mime_type", "type": "string", "length": 100, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "size_bytes", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "storage_path", "type": "string", "length": 500, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "file_url", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "checksum", "type": "string", "length": 64, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(64)"},
+        {"name": "uploaded_by", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "uploaded_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "attachments_uploaded_by_foreign", "unique": false, "columns": ["uploaded_by"]},
+        {"name": "idx_att_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_att_category", "unique": false, "columns": ["category"]},
+        {"name": "idx_att_deleted", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_att_entity", "unique": false, "columns": ["entity_type", "entity_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "attachments_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "RESTRICT", "onUpdate": "NO ACTION"},
+        {"name": "attachments_uploaded_by_foreign", "columns": ["uploaded_by"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "RESTRICT", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "audit_logs",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "actor_user_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "target_user_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "action", "type": "string", "length": 100, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "entity", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "record_id", "type": "integer", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "result", "type": "enum", "values": ["SUCCESS", "ERROR"], "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "enum('SUCCESS','ERROR')"},
+        {"name": "ip_address", "type": "string", "length": 45, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(45)"},
+        {"name": "user_agent", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "request_id", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "correlation_id", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "old_values", "type": "json", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "json"},
+        {"name": "new_values", "type": "json", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "json"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_audit_logs_actor", "unique": false, "columns": ["actor_user_id"]},
+        {"name": "idx_audit_logs_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_audit_logs_bu_action", "unique": false, "columns": ["business_unit_id", "action"]},
+        {"name": "idx_audit_logs_bu_correlation", "unique": false, "columns": ["business_unit_id", "correlation_id"]},
+        {"name": "idx_audit_logs_bu_created_at", "unique": false, "columns": ["business_unit_id", "created_at"]},
+        {"name": "idx_audit_logs_bu_entity", "unique": false, "columns": ["business_unit_id", "entity"]},
+        {"name": "idx_audit_logs_bu_entity_record", "unique": false, "columns": ["business_unit_id", "entity", "record_id"]},
+        {"name": "idx_audit_logs_bu_user", "unique": false, "columns": ["business_unit_id", "actor_user_id"]},
+        {"name": "idx_audit_logs_created_at", "unique": false, "columns": ["created_at"]},
+        {"name": "idx_audit_logs_entity_record", "unique": false, "columns": ["entity", "record_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "audit_logs_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "SET NULL", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "base_instalada_ciclos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "ciclo_codigo", "type": "string", "length": 120, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "ativo_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "cliente_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "projeto_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "contrato_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "localidade_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "id_pricing", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "numero_serial_logico", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "status", "type": "enum", "values": ["PENDENTE", "EM_IMPLANTACAO", "ATIVO", "EM_PROCESSO_DEVOLUCAO", "DEVOLVIDO", "INATIVO", "CANCELADO", "ENCERRADO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "PENDENTE"}, "autoIncrement": false, "comment": null, "nativeType": "enum('PENDENTE','EM_IMPLANTACAO','ATIVO','EM_PROCESSO_DEVOLUCAO','DEVOLVIDO','INATIVO','CANCELADO','ENCERRADO')"},
+        {"name": "status_operacional", "type": "enum", "values": ["BACKUP", "EM_MANUTENCAO", "ALOCADO"], "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "enum('BACKUP','EM_MANUTENCAO','ALOCADO')"},
+        {"name": "monitoramento", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "motivo_monitoramento", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "nf_saida", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "nf_saida_serie", "type": "string", "length": 20, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "filial_saida_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "data_nf_saida", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "chave_acesso_nf_saida", "type": "string", "length": 44, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(44)"},
+        {"name": "observacao_fiscal", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "xml_nf", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "nf_devolucao", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "nf_devolucao_numero", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "nf_devolucao_serie", "type": "string", "length": 10, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(10)"},
+        {"name": "nf_devolucao_data_emissao", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "nf_devolucao_chave_acesso", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "nf_devolucao_xml", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "nf_devolucao_filial_entrada_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "nf_devolucao_observacao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "troca_tecnica", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "ciclo_substituto_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "observacao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "localizacao", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "valor_amortizacao", "type": "decimal", "precision": 14, "scale": 2, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "decimal(14,2)"},
+        {"name": "parcela_total", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "parcela_atual", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "saldo_residual", "type": "decimal", "precision": 14, "scale": 2, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "decimal(14,2)"},
+        {"name": "data_inicio", "type": "date", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_ativacao", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_prevista_implantacao", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_solicitacao_devolucao", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_devolucao", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_cancelamento", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_encerramento", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "motivo_devolucao", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "motivo_cancelamento", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "motivo_encerramento", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "justificativa_transicao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "ultimo_status_em", "type": "datetime", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "datetime"},
+        {"name": "ultimo_status_por", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "data_fim", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "situacao", "type": "enum", "values": ["ATIVO", "ENCERRADO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','ENCERRADO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "single_active_cycle_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when ((`deleted_at` is null) and (`situacao` = 'ATIVO')) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}, {"column": "situacao", "op": "eq", "value": "ATIVO"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "escopo_contratado_item_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "integration_import_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "origem_integracao", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "base_instalada_ciclos_ciclo_codigo_unique", "unique": true, "columns": ["ciclo_codigo"]},
+        {"name": "base_instalada_ciclos_ciclo_substituto_id_foreign", "unique": false, "columns": ["ciclo_substituto_id"]},
+        {"name": "idx_base_instalada_ciclos_ativo", "unique": false, "columns": ["ativo_id"]},
+        {"name": "idx_base_instalada_ciclos_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_base_instalada_ciclos_cliente", "unique": false, "columns": ["cliente_id"]},
+        {"name": "idx_base_instalada_ciclos_contrato", "unique": false, "columns": ["contrato_id"]},
+        {"name": "idx_base_instalada_ciclos_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_base_instalada_ciclos_projeto", "unique": false, "columns": ["projeto_id"]},
+        {"name": "idx_base_instalada_ciclos_situacao", "unique": false, "columns": ["situacao"]},
+        {"name": "idx_base_instalada_ciclos_status", "unique": false, "columns": ["status"]},
+        {"name": "idx_base_instalada_ciclos_status_operacional", "unique": false, "columns": ["status_operacional"]},
+        {"name": "idx_bic_chave_acesso", "unique": false, "columns": ["chave_acesso_nf_saida"]},
+        {"name": "idx_bic_ciclo_codigo", "unique": false, "columns": ["ciclo_codigo"]},
+        {"name": "idx_bic_data_inicio", "unique": false, "columns": ["data_inicio"]},
+        {"name": "idx_bic_data_nf_saida", "unique": false, "columns": ["data_nf_saida"]},
+        {"name": "idx_bic_filial_saida_id", "unique": false, "columns": ["filial_saida_id"]},
+        {"name": "idx_bic_nf_saida", "unique": false, "columns": ["nf_saida"], "prefixLengths": {"nf_saida": 50}},
+        {"name": "idx_bic_nf_saida_serie", "unique": false, "columns": ["nf_saida_serie"]},
+        {"name": "idx_ciclos_bu_ativo", "unique": false, "columns": ["business_unit_id", "ativo_id"]},
+        {"name": "idx_ciclos_bu_ativo_status", "unique": false, "columns": ["business_unit_id", "ativo_id", "status"]},
+        {"name": "idx_ciclos_bu_cliente", "unique": false, "columns": ["business_unit_id", "cliente_id"]},
+        {"name": "idx_ciclos_bu_cliente_status", "unique": false, "columns": ["business_unit_id", "cliente_id", "status"]},
+        {"name": "idx_ciclos_bu_contrato", "unique": false, "columns": ["business_unit_id", "contrato_id"]},
+        {"name": "idx_ciclos_bu_contrato_status", "unique": false, "columns": ["business_unit_id", "contrato_id", "status"]},
+        {"name": "idx_ciclos_bu_created_at", "unique": false, "columns": ["business_unit_id", "created_at"]},
+        {"name": "idx_ciclos_bu_data_fim", "unique": false, "columns": ["business_unit_id", "data_fim"]},
+        {"name": "idx_ciclos_bu_data_inicio", "unique": false, "columns": ["business_unit_id", "data_inicio"]},
+        {"name": "idx_ciclos_bu_integration_import", "unique": false, "columns": ["business_unit_id", "integration_import_id"]},
+        {"name": "idx_ciclos_bu_localidade", "unique": false, "columns": ["business_unit_id", "localidade_id"]},
+        {"name": "idx_ciclos_bu_projeto", "unique": false, "columns": ["business_unit_id", "projeto_id"]},
+        {"name": "idx_ciclos_bu_projeto_status", "unique": false, "columns": ["business_unit_id", "projeto_id", "status"]},
+        {"name": "idx_ciclos_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_ciclos_escopo_item", "unique": false, "columns": ["business_unit_id", "escopo_contratado_item_id"]},
+        {"name": "idx_ciclos_localidade", "unique": false, "columns": ["localidade_id"]},
+        {"name": "ux_base_instalada_single_active_cycle", "unique": true, "columns": ["ativo_id", "single_active_cycle_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "base_instalada_ciclos_ativo_id_foreign", "columns": ["ativo_id"], "referencedTable": "ativos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_ciclo_substituto_id_foreign", "columns": ["ciclo_substituto_id"], "referencedTable": "base_instalada_ciclos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_cliente_id_foreign", "columns": ["cliente_id"], "referencedTable": "clientes", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_contrato_id_foreign", "columns": ["contrato_id"], "referencedTable": "contratos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_filial_saida_id_foreign", "columns": ["filial_saida_id"], "referencedTable": "filiais", "referencedColumns": ["id"], "onDelete": "SET NULL", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_localidade_id_foreign", "columns": ["localidade_id"], "referencedTable": "localidades", "referencedColumns": ["id"], "onDelete": "RESTRICT", "onUpdate": "NO ACTION"},
+        {"name": "base_instalada_ciclos_projeto_id_foreign", "columns": ["projeto_id"], "referencedTable": "projetos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": [
+        {"name": "chk_base_instalada_data_fim_ge_inicio", "expression": "((`data_fim` is null) or (`data_fim` >= `data_inicio`))"}
+      ]
+    },
+    {
+      "name": "business_units",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "name", "type": "string", "length": 100, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "code", "type": "string", "length": 20, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "business_units_code_unique", "unique": true, "columns": ["code"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "ciclo_status_history",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "ciclo_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "status_anterior", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "status_novo", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "motivo", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "justificativa", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "changed_by", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "changed_at", "type": "datetime", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "datetime"},
+        {"name": "metadata_json", "type": "json", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "json"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "ciclo_status_history_ciclo_id_foreign", "unique": false, "columns": ["ciclo_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "ciclo_status_history_ciclo_id_foreign", "columns": ["ciclo_id"], "referencedTable": "base_instalada_ciclos", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "cliente_contratos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "cliente_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "contrato_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "ativo", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": true}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_link_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when ((`deleted_at` is null) and (`ativo` = 1)) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}, {"column": "ativo", "op": "eq", "value": 1}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_cliente_contratos_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_cliente_contratos_cliente", "unique": false, "columns": ["cliente_id"]},
+        {"name": "idx_cliente_contratos_contrato", "unique": false, "columns": ["contrato_id"]},
+        {"name": "idx_cliente_contratos_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "ux_cliente_contratos_active", "unique": true, "columns": ["business_unit_id", "cliente_id", "contrato_id", "active_link_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "cliente_contratos_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "cliente_contratos_cliente_id_foreign", "columns": ["cliente_id"], "referencedTable": "clientes", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "cliente_contratos_contrato_id_foreign", "columns": ["contrato_id"], "referencedTable": "contratos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "cliente_projetos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "cliente_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "projeto_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "ativo", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": true}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_link_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when ((`deleted_at` is null) and (`ativo` = 1)) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}, {"column": "ativo", "op": "eq", "value": 1}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_cliente_projetos_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_cliente_projetos_cliente", "unique": false, "columns": ["cliente_id"]},
+        {"name": "idx_cliente_projetos_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_cliente_projetos_projeto", "unique": false, "columns": ["projeto_id"]},
+        {"name": "idx_cp_bu_ativo", "unique": false, "columns": ["business_unit_id", "ativo"]},
+        {"name": "idx_cp_bu_cliente", "unique": false, "columns": ["business_unit_id", "cliente_id"]},
+        {"name": "idx_cp_bu_projeto", "unique": false, "columns": ["business_unit_id", "projeto_id"]},
+        {"name": "ux_cliente_projetos_active", "unique": true, "columns": ["business_unit_id", "cliente_id", "projeto_id", "active_link_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "cliente_projetos_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "cliente_projetos_cliente_id_foreign", "columns": ["cliente_id"], "referencedTable": "clientes", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "cliente_projetos_projeto_id_foreign", "columns": ["projeto_id"], "referencedTable": "projetos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "clientes",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "razao_social", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "nome_fantasia", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "cnpj", "type": "string", "length": 20, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "endereco", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 80, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(80)"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "idx_clientes_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_clientes_bu_cnpj", "unique": false, "columns": ["business_unit_id", "cnpj"]},
+        {"name": "idx_clientes_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_clientes_bu_razao_social", "unique": false, "columns": ["business_unit_id", "razao_social"], "prefixLengths": {"razao_social": 120}},
+        {"name": "idx_clientes_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_clientes_cnpj", "unique": false, "columns": ["cnpj"]},
+        {"name": "idx_clientes_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_clientes_razao_social", "unique": false, "columns": ["razao_social"], "prefixLengths": {"razao_social": 100}},
+        {"name": "idx_clientes_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_clientes_bu_cnpj_endereco_active", "unique": true, "columns": ["business_unit_id", "cnpj", "endereco", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "clientes_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "contratos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "projeto_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "numero_contrato", "type": "string", "length": 120, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "tipo", "type": "enum", "values": ["CONTRATO", "ADITIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "CONTRATO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('CONTRATO','ADITIVO')"},
+        {"name": "descricao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "data_inicio", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_fim", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO", "ENCERRADO", "CANCELADO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO','ENCERRADO','CANCELADO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "idx_contratos_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_contratos_bu_data_fim", "unique": false, "columns": ["business_unit_id", "data_fim"]},
+        {"name": "idx_contratos_bu_data_inicio", "unique": false, "columns": ["business_unit_id", "data_inicio"]},
+        {"name": "idx_contratos_bu_numero", "unique": false, "columns": ["business_unit_id", "numero_contrato"]},
+        {"name": "idx_contratos_bu_projeto", "unique": false, "columns": ["business_unit_id", "projeto_id"]},
+        {"name": "idx_contratos_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_contratos_bu_tipo", "unique": false, "columns": ["business_unit_id", "tipo"]},
+        {"name": "idx_contratos_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_contratos_numero", "unique": false, "columns": ["numero_contrato"]},
+        {"name": "idx_contratos_projeto", "unique": false, "columns": ["projeto_id"]},
+        {"name": "idx_contratos_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_contratos_bu_projeto_numero_active", "unique": true, "columns": ["business_unit_id", "projeto_id", "numero_contrato", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "contratos_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "contratos_projeto_id_foreign", "columns": ["projeto_id"], "referencedTable": "projetos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": [
+        {"name": "chk_contratos_data_fim_ge_inicio", "expression": "((`data_fim` is null) or (`data_inicio` is null) or (`data_fim` >= `data_inicio`))"}
+      ]
+    },
+    {
+      "name": "domain_events",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "event_id", "type": "string", "length": 36, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(36)"},
+        {"name": "event_type", "type": "string", "length": 100, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "schema_version", "type": "string", "length": 10, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "1.0"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(10)"},
+        {"name": "aggregate_type", "type": "string", "length": 100, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "aggregate_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "cliente_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "projeto_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "contrato_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "ativo_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "ciclo_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "localidade_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "actor_user_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "actor_type", "type": "enum", "values": ["USER", "SYSTEM", "INTEGRATION", "JOB"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "USER"}, "autoIncrement": false, "comment": null, "nativeType": "enum('USER','SYSTEM','INTEGRATION','JOB')"},
+        {"name": "source", "type": "enum", "values": ["WEB_APP", "API", "SYSTEM_JOB", "IMPORT", "INTEGRATION"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "WEB_APP"}, "autoIncrement": false, "comment": null, "nativeType": "enum('WEB_APP','API','SYSTEM_JOB','IMPORT','INTEGRATION')"},
+        {"name": "correlation_id", "type": "string", "length": 36, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(36)"},
+        {"name": "causation_id", "type": "string", "length": 36, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(36)"},
+        {"name": "payload_json", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "metadata_json", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "occurred_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "processed_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "status", "type": "enum", "values": ["RECORDED", "PROCESSED", "IGNORED", "ERROR"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "RECORDED"}, "autoIncrement": false, "comment": null, "nativeType": "enum('RECORDED','PROCESSED','IGNORED','ERROR')"},
+        {"name": "error_message", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"}
+      ],
+      "indexes": [
+        {"name": "idx_de_actor", "unique": false, "columns": ["actor_user_id"]},
+        {"name": "idx_de_aggregate", "unique": false, "columns": ["aggregate_type", "aggregate_id"]},
+        {"name": "idx_de_ativo", "unique": false, "columns": ["ativo_id"]},
+        {"name": "idx_de_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_de_bu_aggregate", "unique": false, "columns": ["business_unit_id", "aggregate_type", "aggregate_id"]},
+        {"name": "idx_de_bu_correlation", "unique": false, "columns": ["business_unit_id", "correlation_id"]},
+        {"name": "idx_de_bu_created_at", "unique": false, "columns": ["business_unit_id", "created_at"]},
+        {"name": "idx_de_bu_event_type", "unique": false, "columns": ["business_unit_id", "event_type"]},
+        {"name": "idx_de_ciclo", "unique": false, "columns": ["ciclo_id"]},
+        {"name": "idx_de_contrato", "unique": false, "columns": ["contrato_id"]},
+        {"name": "idx_de_correlation", "unique": false, "columns": ["correlation_id"]},
+        {"name": "idx_de_event_type", "unique": false, "columns": ["event_type"]},
+        {"name": "idx_de_localidade", "unique": false, "columns": ["localidade_id"]},
+        {"name": "idx_de_occurred", "unique": false, "columns": ["occurred_at"]},
+        {"name": "idx_de_projeto", "unique": false, "columns": ["projeto_id"]},
+        {"name": "idx_de_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_domain_events_event_id", "unique": true, "columns": ["event_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "domain_events_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "SET NULL", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "email_logs",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "recipient", "type": "string", "length": 150, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(150)"},
+        {"name": "subject", "type": "string", "length": 150, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(150)"},
+        {"name": "template_name", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "sent_status", "type": "enum", "values": ["SUCCESS", "FAILED"], "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "enum('SUCCESS','FAILED')"},
+        {"name": "error_message", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "sent_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "escopo_contratado_itens",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "integration_import_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "external_item_id", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "cliente_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "projeto_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "contrato_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "localidade_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "fabricante_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "tecnologia_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "tipo_ativo_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "modelo_ativo_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "part_number", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "codigo_terceiros_modelo", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "quantidade_contratada", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "quantidade_implantada", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "quantidade_pendente", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "status", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "RECEBIDO"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "observacao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "error_message", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_esc_bu_cliente", "unique": false, "columns": ["business_unit_id", "cliente_id"]},
+        {"name": "idx_esc_bu_contrato", "unique": false, "columns": ["business_unit_id", "contrato_id"]},
+        {"name": "idx_esc_bu_import", "unique": false, "columns": ["business_unit_id", "integration_import_id"]},
+        {"name": "idx_esc_bu_localidade", "unique": false, "columns": ["business_unit_id", "localidade_id"]},
+        {"name": "idx_esc_bu_modelo", "unique": false, "columns": ["business_unit_id", "modelo_ativo_id"]},
+        {"name": "idx_esc_bu_proj_status", "unique": false, "columns": ["business_unit_id", "projeto_id", "status"]},
+        {"name": "idx_esc_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_esc_import_ext_item", "unique": false, "columns": ["integration_import_id", "external_item_id"], "prefixLengths": {"external_item_id": 200}},
+        {"name": "idx_esc_modelo", "unique": false, "columns": ["modelo_ativo_id"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "fabricantes",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "nome", "type": "string", "length": 160, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(160)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_fabricantes_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_fabricantes_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_fabricantes_bu_nome", "unique": false, "columns": ["business_unit_id", "nome"], "prefixLengths": {"nome": 120}},
+        {"name": "idx_fabricantes_codigo_terceiros", "unique": false, "columns": ["codigo_terceiros"]},
+        {"name": "idx_fabricantes_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_fabricantes_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_fabricantes_bu_nome_active", "unique": true, "columns": ["business_unit_id", "nome", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "fabricantes_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "filiais",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "codigo", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "nome", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "cnpj", "type": "string", "length": 20, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "inscricao_estadual", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "cidade", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "estado", "type": "string", "length": 2, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(2)"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "idx_filiais_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_filiais_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "ux_filiais_bu_codigo", "unique": true, "columns": ["business_unit_id", "codigo", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "filiais_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "RESTRICT", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "integration_imports",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "flow_type", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "source_system", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "external_id", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "correlation_id", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "idempotency_key", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "status", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "RECEBIDO"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "description", "type": "string", "length": 1000, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(1000)"},
+        {"name": "total_items", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "processed_items", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "failed_items", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "requested_by", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "received_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "processed_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "raw_payload_json", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "result_json", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_imports_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_imports_bu_created_at", "unique": false, "columns": ["business_unit_id", "created_at"]},
+        {"name": "idx_imports_bu_flow_status", "unique": false, "columns": ["business_unit_id", "flow_type", "status"]},
+        {"name": "idx_imports_bu_requested_by", "unique": false, "columns": ["business_unit_id", "requested_by"]},
+        {"name": "idx_imports_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_imports_idempotency", "unique": false, "columns": ["idempotency_key"], "prefixLengths": {"idempotency_key": 200}},
+        {"name": "idx_imports_source_external", "unique": false, "columns": ["source_system", "external_id"], "prefixLengths": {"source_system": 100, "external_id": 200}}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "integration_logs",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "flow_type", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "source_system", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "endpoint", "type": "string", "length": 500, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "method", "type": "string", "length": 10, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(10)"},
+        {"name": "request_id", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "correlation_id", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "idempotency_key", "type": "string", "length": 500, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "http_status", "type": "integer", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "status", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "OK"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "request_summary", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "response_summary", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "error_message", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "started_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "finished_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "duration_ms", "type": "integer", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_intlog_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_intlog_bu_correlation", "unique": false, "columns": ["business_unit_id", "correlation_id"]},
+        {"name": "idx_intlog_bu_created_at", "unique": false, "columns": ["business_unit_id", "created_at"]},
+        {"name": "idx_intlog_bu_flow", "unique": false, "columns": ["business_unit_id", "flow_type"]},
+        {"name": "idx_intlog_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_intlog_started", "unique": false, "columns": ["started_at"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "localidades",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "cliente_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "codigo_localidade", "type": "string", "length": 50, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "nome", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "tipo_localidade", "type": "enum", "values": ["MATRIZ", "FILIAL", "CD", "LOJA", "ESCRITORIO", "UNIDADE", "OUTRO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "UNIDADE"}, "autoIncrement": false, "comment": null, "nativeType": "enum('MATRIZ','FILIAL','CD','LOJA','ESCRITORIO','UNIDADE','OUTRO')"},
+        {"name": "cnpj_unidade", "type": "string", "length": 18, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(18)"},
+        {"name": "endereco", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "numero", "type": "string", "length": 20, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "complemento", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "bairro", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "cidade", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "estado", "type": "string", "length": 2, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(2)"},
+        {"name": "cep", "type": "string", "length": 9, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(9)"},
+        {"name": "responsavel_nome", "type": "string", "length": 150, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(150)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "responsavel_email", "type": "string", "length": 150, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(150)"},
+        {"name": "responsavel_telefone", "type": "string", "length": 20, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_loc_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": false, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "idx_localidades_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_localidades_bu_cidade_estado", "unique": false, "columns": ["business_unit_id", "cidade", "estado"]},
+        {"name": "idx_localidades_bu_cliente", "unique": false, "columns": ["business_unit_id", "cliente_id"]},
+        {"name": "idx_localidades_bu_codigo", "unique": false, "columns": ["business_unit_id", "codigo_localidade"]},
+        {"name": "idx_localidades_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_localidades_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_localidades_cidade", "unique": false, "columns": ["cidade"]},
+        {"name": "idx_localidades_cliente", "unique": false, "columns": ["cliente_id"]},
+        {"name": "idx_localidades_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_localidades_deleted", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_localidades_estado", "unique": false, "columns": ["estado"]},
+        {"name": "idx_localidades_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_localidades_codigo_cliente_bu", "unique": true, "columns": ["business_unit_id", "cliente_id", "codigo_localidade", "active_loc_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "localidades_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "RESTRICT", "onUpdate": "NO ACTION"},
+        {"name": "localidades_cliente_id_foreign", "columns": ["cliente_id"], "referencedTable": "clientes", "referencedColumns": ["id"], "onDelete": "RESTRICT", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "modelos_ativo",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "fabricante_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "tecnologia_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "tipo_ativo_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "nome", "type": "string", "length": 160, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(160)"},
+        {"name": "part_number", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "descricao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_modelos_ativo_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_modelos_ativo_codigo_terceiros", "unique": false, "columns": ["codigo_terceiros"]},
+        {"name": "idx_modelos_ativo_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_modelos_ativo_fabricante", "unique": false, "columns": ["fabricante_id"]},
+        {"name": "idx_modelos_ativo_part_number", "unique": false, "columns": ["part_number"]},
+        {"name": "idx_modelos_ativo_status", "unique": false, "columns": ["status"]},
+        {"name": "idx_modelos_ativo_tecnologia", "unique": false, "columns": ["tecnologia_id"]},
+        {"name": "idx_modelos_ativo_tipo", "unique": false, "columns": ["tipo_ativo_id"]},
+        {"name": "idx_modelos_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_modelos_bu_fabricante", "unique": false, "columns": ["business_unit_id", "fabricante_id"]},
+        {"name": "idx_modelos_bu_nome", "unique": false, "columns": ["business_unit_id", "nome"], "prefixLengths": {"nome": 120}},
+        {"name": "idx_modelos_bu_part_number", "unique": false, "columns": ["business_unit_id", "part_number"]},
+        {"name": "idx_modelos_bu_tecnologia", "unique": false, "columns": ["business_unit_id", "tecnologia_id"]},
+        {"name": "idx_modelos_bu_tipo", "unique": false, "columns": ["business_unit_id", "tipo_ativo_id"]},
+        {"name": "ux_modelos_ativo_bu_nome_active", "unique": true, "columns": ["business_unit_id", "nome", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "modelos_ativo_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "modelos_ativo_fabricante_id_foreign", "columns": ["fabricante_id"], "referencedTable": "fabricantes", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "modelos_ativo_tecnologia_id_foreign", "columns": ["tecnologia_id"], "referencedTable": "tecnologias", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "modelos_ativo_tipo_ativo_id_foreign", "columns": ["tipo_ativo_id"], "referencedTable": "tipos_ativo", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "password_reset_tokens",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "token", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "expires_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "used_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "password_reset_tokens_token_unique", "unique": true, "columns": ["token"]},
+        {"name": "password_reset_tokens_user_id_foreign", "unique": false, "columns": ["user_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "password_reset_tokens_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "permissions",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "module_name", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "description", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "permissions_module_name_unique", "unique": true, "columns": ["module_name"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "projetos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "codigo_projeto", "type": "string", "length": 80, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(80)"},
+        {"name": "nome_projeto", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "descricao", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "segmento", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "data_inicio", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "data_fim", "type": "date", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "date"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO", "CONCLUIDO", "CANCELADO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO','CONCLUIDO','CANCELADO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"},
+        {"name": "version", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"}
+      ],
+      "indexes": [
+        {"name": "idx_projetos_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_projetos_bu_codigo_projeto", "unique": false, "columns": ["business_unit_id", "codigo_projeto"]},
+        {"name": "idx_projetos_bu_data_inicio", "unique": false, "columns": ["business_unit_id", "data_inicio"]},
+        {"name": "idx_projetos_bu_nome", "unique": false, "columns": ["business_unit_id", "nome_projeto"], "prefixLengths": {"nome_projeto": 120}},
+        {"name": "idx_projetos_bu_status", "unique": false, "columns": ["business_unit_id", "status"]},
+        {"name": "idx_projetos_codigo", "unique": false, "columns": ["codigo_projeto"]},
+        {"name": "idx_projetos_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_projetos_nome", "unique": false, "columns": ["nome_projeto"], "prefixLengths": {"nome_projeto": 100}},
+        {"name": "idx_projetos_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_projetos_bu_codigo_active", "unique": true, "columns": ["business_unit_id", "codigo_projeto", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "projetos_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": [
+        {"name": "chk_projetos_data_fim_ge_inicio", "expression": "((`data_fim` is null) or (`data_inicio` is null) or (`data_fim` >= `data_inicio`))"}
+      ]
+    },
+    {
+      "name": "refresh_tokens",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "token_hash", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "expires_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "ip_address", "type": "string", "length": 45, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(45)"},
+        {"name": "user_agent", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "refresh_tokens_token_hash_unique", "unique": true, "columns": ["token_hash"]},
+        {"name": "refresh_tokens_user_id_foreign", "unique": false, "columns": ["user_id"]}
+      ],
+      "foreignKeys": [
+        {"name": "refresh_tokens_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "role_permissions",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "role_id", "type": "bigint", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "bigint unsigned"},
+        {"name": "permission_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "can_create", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "can_read", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "can_update", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "can_delete", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "role_permissions_permission_id_foreign", "unique": false, "columns": ["permission_id"]},
+        {"name": "ux_role_permissions_role_permission_active", "unique": true, "columns": ["role_id", "permission_id", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "role_permissions_permission_id_foreign", "columns": ["permission_id"], "referencedTable": "permissions", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"},
+        {"name": "role_permissions_role_id_foreign", "columns": ["role_id"], "referencedTable": "roles", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "roles",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "bigint", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "bigint unsigned"},
+        {"name": "name", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "description", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "roles_name_unique", "unique": true, "columns": ["name"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "system_configs",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "config_key", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "config_value", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "system_configs_config_key_unique", "unique": true, "columns": ["config_key"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "tecnologias",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "nome", "type": "string", "length": 160, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(160)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_tecnologias_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_tecnologias_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_tecnologias_bu_nome", "unique": false, "columns": ["business_unit_id", "nome"], "prefixLengths": {"nome": 120}},
+        {"name": "idx_tecnologias_codigo_terceiros", "unique": false, "columns": ["codigo_terceiros"]},
+        {"name": "idx_tecnologias_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_tecnologias_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_tecnologias_bu_nome_active", "unique": true, "columns": ["business_unit_id", "nome", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "tecnologias_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "tipos_ativo",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "nome", "type": "string", "length": 160, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(160)"},
+        {"name": "codigo_terceiros", "type": "string", "length": 120, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(120)"},
+        {"name": "status", "type": "enum", "values": ["ATIVO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "ATIVO"}, "autoIncrement": false, "comment": null, "nativeType": "enum('ATIVO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_tipos_ativo_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_tipos_ativo_bu_codigo_terceiros", "unique": false, "columns": ["business_unit_id", "codigo_terceiros"]},
+        {"name": "idx_tipos_ativo_bu_nome", "unique": false, "columns": ["business_unit_id", "nome"], "prefixLengths": {"nome": 120}},
+        {"name": "idx_tipos_ativo_codigo_terceiros", "unique": false, "columns": ["codigo_terceiros"]},
+        {"name": "idx_tipos_ativo_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_tipos_ativo_status", "unique": false, "columns": ["status"]},
+        {"name": "ux_tipos_ativo_bu_nome_active", "unique": true, "columns": ["business_unit_id", "nome", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "tipos_ativo_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "user_business_units",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "role_id", "type": "bigint", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "bigint unsigned"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_unique_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when (`deleted_at` is null) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "user_business_units_business_unit_id_foreign", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "user_business_units_role_id_foreign", "unique": false, "columns": ["role_id"]},
+        {"name": "ux_user_business_units_user_bu_active", "unique": true, "columns": ["user_id", "business_unit_id", "active_unique_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "user_business_units_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"},
+        {"name": "user_business_units_role_id_foreign", "columns": ["role_id"], "referencedTable": "roles", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"},
+        {"name": "user_business_units_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "user_favorites",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "type", "type": "enum", "values": ["MENU", "ACTION", "FILTER"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "MENU"}, "autoIncrement": false, "comment": null, "nativeType": "enum('MENU','ACTION','FILTER')"},
+        {"name": "key", "type": "string", "length": 100, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "label", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "route", "type": "string", "length": 500, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "icon", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "module_name", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "sort_order", "type": "integer", "unsigned": false, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "is_active", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": true}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_fav_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": false, "expression": "(case when ((`deleted_at` is null) and (`is_active` = 1)) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}, {"column": "is_active", "op": "eq", "value": 1}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_user_favorites_lookup", "unique": false, "columns": ["user_id", "type", "key"]},
+        {"name": "idx_user_favorites_user", "unique": false, "columns": ["user_id"]},
+        {"name": "ux_user_favorites_active", "unique": true, "columns": ["user_id", "type", "key", "active_fav_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "user_favorites_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "user_preferences",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["user_id"],
+      "columns": [
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "menu_layout", "type": "enum", "values": ["side", "top"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "side"}, "autoIncrement": false, "comment": null, "nativeType": "enum('side','top')"},
+        {"name": "theme", "type": "enum", "values": ["light", "dark", "system"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "light"}, "autoIncrement": false, "comment": null, "nativeType": "enum('light','dark','system')"},
+        {"name": "menu_color", "type": "string", "length": 20, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "verde"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(20)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [],
+      "foreignKeys": [
+        {"name": "user_preferences_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "user_profile_photos",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["user_id"],
+      "columns": [
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "mime_type", "type": "string", "length": 30, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(30)"},
+        {"name": "content", "type": "mediumblob", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "mediumblob"},
+        {"name": "size_bytes", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "version", "type": "string", "length": 40, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(40)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [],
+      "foreignKeys": [
+        {"name": "user_profile_photos_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "user_project_access",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "projeto_id", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "access_type", "type": "enum", "values": ["GLOBAL_BU", "PROJECT_RESTRICTED"], "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "enum('GLOBAL_BU','PROJECT_RESTRICTED')"},
+        {"name": "ativo", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": true}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "active_link_key", "type": "tinyint", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "generated": {"stored": true, "expression": "(case when ((`deleted_at` is null) and (`ativo` = 1)) then 1 else NULL end)", "nonNullWhen": [{"column": "deleted_at", "op": "isNull"}, {"column": "ativo", "op": "eq", "value": 1}], "value": 1}, "comment": null, "nativeType": "tinyint"}
+      ],
+      "indexes": [
+        {"name": "idx_user_project_access_access_type", "unique": false, "columns": ["access_type"]},
+        {"name": "idx_user_project_access_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_user_project_access_deleted_at", "unique": false, "columns": ["deleted_at"]},
+        {"name": "idx_user_project_access_projeto", "unique": false, "columns": ["projeto_id"]},
+        {"name": "idx_user_project_access_user", "unique": false, "columns": ["user_id"]},
+        {"name": "ux_user_project_access_active", "unique": true, "columns": ["user_id", "business_unit_id", "projeto_id", "access_type", "active_link_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "user_project_access_business_unit_id_foreign", "columns": ["business_unit_id"], "referencedTable": "business_units", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "user_project_access_projeto_id_foreign", "columns": ["projeto_id"], "referencedTable": "projetos", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"},
+        {"name": "user_project_access_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "NO ACTION", "onUpdate": "NO ACTION"}
+      ],
+      "checks": [
+        {"name": "chk_user_project_access_scope", "expression": "(((`access_type` = 'GLOBAL_BU') and (`projeto_id` is null)) or ((`access_type` = 'PROJECT_RESTRICTED') and (`projeto_id` is not null)))"}
+      ]
+    },
+    {
+      "name": "user_saved_filters",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "screen_key", "type": "string", "length": 60, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(60)"},
+        {"name": "name", "type": "string", "length": 60, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(60)"},
+        {"name": "name_key", "type": "string", "length": 60, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(60)"},
+        {"name": "query", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "is_default", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_saved_filters_user_screen", "unique": false, "columns": ["user_id", "screen_key"]},
+        {"name": "uq_saved_filters_user_screen_name", "unique": true, "columns": ["user_id", "screen_key", "name_key"]}
+      ],
+      "foreignKeys": [
+        {"name": "user_saved_filters_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "user_table_preferences",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["user_id", "table_key"],
+      "columns": [
+        {"name": "user_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "table_key", "type": "string", "length": 60, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(60)"},
+        {"name": "hidden_columns", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "density", "type": "enum", "values": ["comfortable", "compact"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "comfortable"}, "autoIncrement": false, "comment": null, "nativeType": "enum('comfortable','compact')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [],
+      "foreignKeys": [
+        {"name": "user_table_preferences_user_id_foreign", "columns": ["user_id"], "referencedTable": "users", "referencedColumns": ["id"], "onDelete": "CASCADE", "onUpdate": "NO ACTION"}
+      ],
+      "checks": []
+    },
+    {
+      "name": "users",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "name", "type": "string", "length": 150, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(150)"},
+        {"name": "email", "type": "string", "length": 150, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(150)"},
+        {"name": "login", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "password_hash", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "password_salt", "type": "string", "length": 255, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "auth_type", "type": "enum", "values": ["local", "ad"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "local"}, "autoIncrement": false, "comment": null, "nativeType": "enum('local','ad')"},
+        {"name": "status", "type": "enum", "values": ["PENDENTE", "ATIVO", "BLOQUEADO", "INATIVO"], "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "PENDENTE"}, "autoIncrement": false, "comment": null, "nativeType": "enum('PENDENTE','ATIVO','BLOQUEADO','INATIVO')"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "position", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "department", "type": "string", "length": 100, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(100)"},
+        {"name": "must_change_password", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": false}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"}
+      ],
+      "indexes": [
+        {"name": "users_email_unique", "unique": true, "columns": ["email"]},
+        {"name": "users_login_unique", "unique": true, "columns": ["login"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "webhook_deliveries",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "subscription_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "domain_event_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "event_id", "type": "string", "length": 36, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(36)"},
+        {"name": "event_type", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "payload_json", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "payload_schema_version", "type": "string", "length": 10, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "1.0"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(10)"},
+        {"name": "status", "type": "string", "length": 30, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "PENDING"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(30)"},
+        {"name": "attempts_count", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "0"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "next_retry_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "last_error", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "correlation_id", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "idempotency_key", "type": "string", "length": 500, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(500)"},
+        {"name": "dispatched_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_wdel_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_wdel_event_id", "unique": false, "columns": ["event_id"]},
+        {"name": "idx_wdel_event_type", "unique": false, "columns": ["event_type"], "prefixLengths": {"event_type": 100}},
+        {"name": "idx_wdel_idempotency", "unique": true, "columns": ["idempotency_key"], "prefixLengths": {"idempotency_key": 200}},
+        {"name": "idx_wdel_next_retry", "unique": false, "columns": ["next_retry_at"]},
+        {"name": "idx_wdel_status", "unique": false, "columns": ["status"]},
+        {"name": "idx_wdel_subscription", "unique": false, "columns": ["subscription_id"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "webhook_delivery_attempts",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "delivery_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "attempt_number", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "request_url", "type": "string", "length": 2000, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(2000)"},
+        {"name": "request_headers_masked", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "response_status", "type": "integer", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "response_headers_masked", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "response_body_truncated", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "duration_ms", "type": "integer", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "retry_after_ms", "type": "integer", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int"},
+        {"name": "error_message", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_watt_delivery_attempt", "unique": false, "columns": ["delivery_id", "attempt_number"]},
+        {"name": "idx_watt_delivery_id", "unique": false, "columns": ["delivery_id"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    },
+    {
+      "name": "webhook_subscriptions",
+      "comment": null,
+      "mysql": {"engine": "InnoDB", "collation": "utf8mb4_0900_ai_ci"},
+      "primaryKey": ["id"],
+      "columns": [
+        {"name": "id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": true, "comment": null, "nativeType": "int unsigned"},
+        {"name": "business_unit_id", "type": "integer", "unsigned": true, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "name", "type": "string", "length": 255, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(255)"},
+        {"name": "description", "type": "string", "length": 1000, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(1000)"},
+        {"name": "event_type", "type": "string", "length": 200, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "status_filter", "type": "string", "length": 200, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(200)"},
+        {"name": "filter_json", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "target_url", "type": "string", "length": 2000, "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "varchar(2000)"},
+        {"name": "http_method", "type": "string", "length": 10, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "POST"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(10)"},
+        {"name": "headers_json", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "secret_encrypted", "type": "text", "unsigned": false, "nullable": false, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "signature_algorithm", "type": "string", "length": 50, "unsigned": false, "nullable": false, "default": {"kind": "string", "value": "HMAC-SHA256"}, "autoIncrement": false, "comment": null, "nativeType": "varchar(50)"},
+        {"name": "is_active", "type": "boolean", "unsigned": false, "nullable": false, "default": {"kind": "boolean", "value": true}, "autoIncrement": false, "comment": null, "nativeType": "tinyint(1)"},
+        {"name": "timeout_ms", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "10000"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "max_retries", "type": "integer", "unsigned": true, "nullable": false, "default": {"kind": "number", "value": "5"}, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "retry_strategy_json", "type": "text", "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "text"},
+        {"name": "created_by", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "updated_by", "type": "integer", "unsigned": true, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "int unsigned"},
+        {"name": "created_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "updated_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": false, "default": {"kind": "currentTimestamp"}, "autoIncrement": false, "comment": null, "nativeType": "timestamp"},
+        {"name": "deleted_at", "type": "timestamp", "precision": 0, "unsigned": false, "nullable": true, "default": null, "autoIncrement": false, "comment": null, "nativeType": "timestamp"}
+      ],
+      "indexes": [
+        {"name": "idx_wsub_bu", "unique": false, "columns": ["business_unit_id"]},
+        {"name": "idx_wsub_bu_event_active", "unique": false, "columns": ["business_unit_id", "event_type", "is_active"], "prefixLengths": {"event_type": 100}},
+        {"name": "idx_wsub_event_type", "unique": false, "columns": ["event_type"], "prefixLengths": {"event_type": 100}},
+        {"name": "idx_wsub_is_active", "unique": false, "columns": ["is_active"]}
+      ],
+      "foreignKeys": [],
+      "checks": []
+    }
+  ]
+}

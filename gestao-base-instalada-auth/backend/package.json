@@ -24,7 +24,12 @@
     "retention:apply": "ts-node scripts/retention.ts --apply",
     "db:backup": "ts-node scripts/db-backup.ts",
     "db:restore": "ts-node scripts/db-restore.ts",
-    "smoke:homolog": "ts-node scripts/smoke-homolog.ts"
+    "smoke:homolog": "ts-node scripts/smoke-homolog.ts",
+    "db:schema:snapshot": "ts-node src/database/schema/snapshot.ts",
+    "db:schema:check": "ts-node src/database/schema/check.ts",
+    "db:schema:ddl": "ts-node src/database/schema/ddl.ts",
+    "db:schema:create": "ts-node src/database/schema/create.ts",
+    "db:migrate:snapshot": "npm run db:migrate && npm run db:schema:snapshot"
   },
   "jest": {
     "preset": "ts-jest",
@@ -37,6 +42,7 @@
     "bcrypt": "^5.1.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
     "express": "^4.19.2",
     "fast-xml-parser": "^5.8.0",
     "jsonwebtoken": "^9.0.2",

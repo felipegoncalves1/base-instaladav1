@@ -1,216 +1,76 @@
-# Backup e Restore do Banco de Dados
+# Backup e restauração do banco (SQL Server)
 
-## Visão Geral
+> Reescrito na **B15 parte 2** (ADR-043). Substitui os scripts `db:backup`/`db:restore` do backend Node (mysqldump/mysql), desligado. O banco
+> oficial é o SQL Server do backend .NET; não há ferramenta própria: o procedimento é T-SQL, rodado pelo DBA ou por quem tem a permissão.
 
-Os scripts `db:backup` e `db:restore` fornecem um wrapper seguro sobre `mysqldump` e `mysql`, garantindo que a **senha do banco nunca seja exposta na linha de comando** (protege contra `ps aux`, logs de processo, histórico de shell).
+## Antes de começar
 
----
+- **Onde o arquivo fica:** `BACKUP ... TO DISK` grava no disco **do servidor SQL Server** (a pasta precisa existir lá e o serviço do SQL Server
+  precisa poder escrever nela), não na máquina de quem roda o comando.
+- **Como conectar sem expor senha:** SSMS/Azure Data Studio, ou `sqlcmd -S <servidor> -E` (autenticação do Windows). Não coloque a senha na
+  linha de comando nem em arquivo versionado. A connection string da aplicação continua só na variável de ambiente `ConnectionStrings__BaseInstalada`.
+- **Permissões:** backup = `db_backupoperator` (ou `db_owner`) no banco; restauração = `dbcreator` (banco novo) ou `sysadmin`/dono do banco (sobre um
+  existente).
+- **O que o backup não leva:** os **anexos** são arquivos na pasta `UPLOAD_DIR` (em desenvolvimento, `backend-dotnet/uploads`); copie a pasta junto
+  (`robocopy <origem> <destino> /E`). As fotos de perfil estão no banco.
+- **Segurança:** o `.bak` contém dados pessoais e as senhas de SMTP/AD gravadas pela tela de configurações (`system_configs`, texto puro — ADR-023).
+  Guarde em local com acesso restrito; nunca versione (`backups/`, `*.bak`, `*.sql`, `*.dump` estão no `.gitignore`).
+- **Azure SQL Database** não aceita `BACKUP TO DISK`: use a restauração para um ponto no tempo do portal ou a exportação `.bacpac` (SqlPackage).
 
-## Armazenamento de Backups
+## Backup
 
-Os backups são salvos em:
-
-```
-<raiz-do-projeto>/backups/base_instalada_YYYYMMDD_HHmmss.sql
-```
-
-Exemplo: `backups/base_instalada_20260619_143000.sql`
-
-> **Importante**: o diretório `backups/` e arquivos `*.sql`, `*.dump`, `*.backup` estão no `.gitignore`. **Nunca versionar backups.**
-
----
-
-## db:backup
-
-### Pré-requisito
-
-`mysqldump` no PATH do sistema:
-
-```bash
-mysqldump --version
-# mysqldump  Ver 8.0.x ...
+```sql
+-- Troque o nome do banco e a pasta (do servidor). COPY_ONLY não interfere na cadeia de backups do DBA.
+DECLARE @arquivo nvarchar(400) = N'D:\Backups\baseinstalada_dev_' + FORMAT(SYSDATETIME(), 'yyyyMMdd_HHmmss') + N'.bak';
+BACKUP DATABASE [baseinstalada_dev]
+    TO DISK = @arquivo
+    WITH COPY_ONLY, CHECKSUM, INIT, COMPRESSION, STATS = 10;   -- edição Express: retire COMPRESSION
+PRINT @arquivo;
 ```
 
-### Uso
+Conferir o arquivo (não restaura nada):
 
-```bash
-# Backup completo (todas as tabelas)
-npm --prefix backend run db:backup
-
-# Apenas tabelas específicas
-npm --prefix backend run db:backup -- --tables integration_logs domain_events audit_logs
-
-# Apenas estrutura (sem dados)
-npm --prefix backend run db:backup -- --no-data
+```sql
+RESTORE VERIFYONLY FROM DISK = N'D:\Backups\baseinstalada_dev_20261207_153000.bak' WITH CHECKSUM;
+RESTORE HEADERONLY FROM DISK = N'D:\Backups\baseinstalada_dev_20261207_153000.bak';   -- data, banco de origem, tamanho
 ```
 
-### Saída de exemplo
+## Restauração
 
-```
-╔══════════════════════════════════════════════════════════════╗
-║           DB:BACKUP — Base Instalada Auth                    ║
-╚══════════════════════════════════════════════════════════════╝
+**Preferível: num banco novo**, para conferir antes de trocar. Os nomes lógicos dos arquivos vêm do `FILELISTONLY`:
 
-  Banco:     base_instalada_auth
-  Host:      10.10.10.166:3306
-  Usuário:   admin
-  Destino:   /projeto/backups/base_instalada_20260619_143000.sql
+```sql
+RESTORE FILELISTONLY FROM DISK = N'D:\Backups\baseinstalada_dev_20261207_153000.bak';   -- colunas LogicalName e PhysicalName
 
-  Iniciando mysqldump...
-  ✅  Backup concluído em 3.2s
-  Arquivo: base_instalada_20260619_143000.sql
-  Tamanho: 45.7 MB
+RESTORE DATABASE [baseinstalada_dev_restaurado]
+    FROM DISK = N'D:\Backups\baseinstalada_dev_20261207_153000.bak'
+    WITH MOVE N'<LogicalName dos dados>' TO N'D:\Dados\baseinstalada_dev_restaurado.mdf',
+         MOVE N'<LogicalName do log>'    TO N'D:\Dados\baseinstalada_dev_restaurado_log.ldf',
+         CHECKSUM, STATS = 10;
 ```
 
-### Flags mysqldump utilizadas
+**Sobre o banco existente (destrutivo — substitui tudo).** É o equivalente do `--confirm CONFIRMAR_RESTORE` do Node: só faça com um backup do estado
+atual e depois de **parar a Api e o Worker** (`dev:all` encerrado).
 
-| Flag | Motivo |
-|------|--------|
-| `--single-transaction` | Snapshot consistente sem lock de tabela (InnoDB) |
-| `--routines` | Inclui stored procedures e funções |
-| `--triggers` | Inclui triggers |
-| `--set-gtid-purged=OFF` | Evita problemas ao restaurar em réplicas GTID |
-| `--default-character-set=utf8mb4` | Preserva caracteres especiais |
-
-### Segurança da senha
-
-A senha é passada via variável de ambiente `MYSQL_PWD` no processo filho do mysqldump. Ela **nunca** aparece como argumento na linha de comando, não fica visível em `ps aux`, logs de processo ou histórico do shell.
-
----
-
-## db:restore
-
-### Pré-requisito
-
-`mysql` (client) no PATH:
-
-```bash
-mysql --version
-# mysql  Ver 8.0.x ...
+```sql
+USE [master];
+ALTER DATABASE [baseinstalada_dev] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;   -- derruba as conexões abertas
+RESTORE DATABASE [baseinstalada_dev]
+    FROM DISK = N'D:\Backups\baseinstalada_dev_20261207_153000.bak'
+    WITH REPLACE, CHECKSUM, STATS = 10;
+ALTER DATABASE [baseinstalada_dev] SET MULTI_USER;
 ```
 
-### Checklist antes de restaurar
+## Depois de restaurar
 
-Antes de executar `db:restore` em produção, confirme:
+1. Confira as migrations aplicadas no banco restaurado (em `backend-dotnet/`, com a conexão carregada só no processo):
+   `dotnet ef migrations list --project src/Techub.BaseInstalada.Data --startup-project src/Techub.BaseInstalada.Data` — as que aparecem como
+   "Pending" são mais novas que o backup: `dotnet ef database update ...` (elas trazem as conversões de dados, que conferem e relatam).
+2. Restaure os anexos (a pasta `UPLOAD_DIR`) do mesmo momento do backup.
+3. Suba a Api e o Worker e confira com o teste de fumaça: `dotnet run --project tools/Techub.BaseInstalada.Smoke -- --url http://localhost:3000`
+   ([smoke-homologacao.md](smoke-homologacao.md)).
+4. Se restaurou num banco novo e quer usá-lo, troque o `Database=` da `ConnectionStrings__BaseInstalada` (variável de usuário) e reinicie o terminal.
 
-- [ ] Backup novo tirado do estado atual (`npm --prefix backend run db:backup`) — em caso de engano, você poderá desfazer
-- [ ] Arquivo de restore identificado e caminho anotado
-- [ ] Janela de manutenção comunicada ao time (restore é destrutivo e requer downtime)
-- [ ] Backend **parado** (evitar escrita concorrente durante a restauração)
-- [ ] Credenciais de banco conferidas no `.env`
-- [ ] Confirmação explícita preparada: `--confirm CONFIRMAR_RESTORE`
+## Retenção
 
-### Uso
-
-```bash
-# Argumento posicional (forma curta)
-npm --prefix backend run db:restore -- backups/base_instalada_20260619_143000.sql --confirm CONFIRMAR_RESTORE
-
-# Flag nomeada (forma explícita)
-npm --prefix backend run db:restore -- \
-  --file backups/base_instalada_20260619_143000.sql \
-  --confirm CONFIRMAR_RESTORE
-```
-
-> **ATENÇÃO**: operação destrutiva. Os dados atuais do banco serão sobrescritos pelo conteúdo do arquivo.
-
-### Validações executadas antes da restauração
-
-1. `--confirm CONFIRMAR_RESTORE` presente na linha de comando
-2. `--file` informado e com extensão `.sql`
-3. Arquivo existe no disco
-4. Arquivo não está vazio
-5. `mysql` client disponível no PATH
-
-Se qualquer validação falhar, o script aborta **sem tocar no banco**.
-
-### Saída de exemplo
-
-```
-╔══════════════════════════════════════════════════════════════╗
-║           DB:RESTORE — Base Instalada Auth                   ║
-╚══════════════════════════════════════════════════════════════╝
-
-  ⚠️  OPERAÇÃO DESTRUTIVA: os dados atuais do banco serão substituídos.
-      Esta ação não pode ser desfeita.
-
-  Banco:     base_instalada_auth
-  Host:      10.10.10.166:3306
-  Usuário:   admin
-  Arquivo:   /projeto/backups/20260619_143000_base_instalada_auth.sql
-  Tamanho:   45.7 MB
-
-  Iniciando restauração...
-  ✅  Restauração concluída em 12.4s
-```
-
-### Checklist após restaurar
-
-- [ ] Execute as migrations pendentes: `npm --prefix backend run db:migrate`
-- [ ] Reinicie o backend
-- [ ] Verifique a saúde da API: `GET /api/health`
-- [ ] Execute o smoke test: `npm --prefix backend run smoke:homolog`
-- [ ] Confirme que usuários e permissões estão corretos
-- [ ] Notifique o time que o sistema voltou ao ar
-
----
-
-## Fluxo Recomendado
-
-### Antes de aplicar retenção
-
-```bash
-# 1. Fazer backup
-npm --prefix backend run db:backup
-
-# 2. Verificar dry-run da retenção
-npm --prefix backend run retention:dry-run
-
-# 3. Aplicar retenção
-npm --prefix backend run retention:apply -- --confirm CONFIRMAR_RETENCAO
-```
-
-### Antes de migração em produção
-
-```bash
-# 1. Backup completo
-npm --prefix backend run db:backup
-
-# 2. Aplicar migrações
-npm --prefix backend run db:migrate
-
-# 3. Em caso de problema, restaurar
-npm --prefix backend run db:restore -- \
-  --file backups/base_instalada_<YYYYMMDD_HHmmss>.sql \
-  --confirm CONFIRMAR_RESTORE
-```
-
-### Backup seletivo de tabelas de auditoria
-
-```bash
-npm --prefix backend run db:backup -- \
-  --tables audit_logs domain_events integration_logs
-```
-
----
-
-## Organização dos Backups
-
-O diretório `backups/` não é versionado. Rotacionar manualmente ou via cron externo ao sistema:
-
-```bash
-# Listar backups por data
-ls -lh backups/
-
-# Remover backups com mais de 30 dias (exemplo Linux)
-find backups/ -name "*.sql" -mtime +30 -delete
-```
-
----
-
-## Limitações
-
-- O `mysqldump` lê o banco inteiro em memória por padrão — em produção com dezenas de GB, usar `--single-transaction` (já incluído) e garantir RAM suficiente
-- Backups de bancos com dados de blob/attachment podem ser grandes — monitorar espaço em disco
-- O script não faz compressão automática — comprimir manualmente com `gzip` se necessário
-- Não há upload automático para S3/GCS — integrar via pipeline CI/CD externo se necessário
+Antes de apagar dados técnicos antigos ([retencao-dados.md](retencao-dados.md)), faça um backup completo como acima.

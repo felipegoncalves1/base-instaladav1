@@ -1,10 +1,38 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { WebhookSubscriptionService } from '../../services/WebhookSubscriptionService';
 import { WebhookDeliveryService } from '../../services/WebhookDeliveryService';
 import { WebhookDispatcherWorker } from '../../services/WebhookDispatcherWorker';
 import { DOMAIN_EVENT_CATALOG } from '../../services/DomainEventCatalog';
+import { isWebhookWorkerEnabled } from '../../config/webhookSettings';
+
+/**
+ * Erro inesperado (inclusive do banco): mensagem genérica, sem o texto técnico — a mesma do .NET.
+ * Erros conhecidos dos services trazem status/campo (ex.: destino bloqueado = 400 no campo
+ * targetUrl) e saem pelo sendServiceError com a própria mensagem.
+ */
+export const WEBHOOK_INTERNAL_ERROR = 'Erro interno no servidor. Tente novamente.';
+
+/** Erro de regra (status 4xx/campo) ou de configuração da chave de cifra: a mensagem é para o usuário. */
+function isKnownWebhookError(err: any): boolean {
+  const status = Number(err?.status ?? err?.statusCode);
+  if (Number.isInteger(status) && status >= 400 && status < 500) return true;
+  return typeof err?.message === 'string' && err.message.startsWith('[WebhookSecretCrypto]');
+}
+
+/**
+ * Antes: `sendError(res, err.message, null, 500)` (texto do banco/driver na resposta) e o status
+ * decidido pelo texto ("inválid"/"http" = 400) — o bloqueio de link-local respondia 500.
+ */
+function sendWebhookError(res: Response, err: any): void {
+  if (isKnownWebhookError(err)) {
+    sendServiceError(res, err, WEBHOOK_INTERNAL_ERROR);
+    return;
+  }
+  console.error('[WebhookController] erro não tratado:', err);
+  sendError(res, WEBHOOK_INTERNAL_ERROR, [], 500, 'INTERNAL_ERROR');
+}
 
 function parseBuId(req: AuthenticatedRequest): number {
   return parseInt(req.headers['x-business-unit-id'] as string, 10);
@@ -29,7 +57,7 @@ export class WebhookController {
       });
       sendSuccess(res, result);
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -77,8 +105,7 @@ export class WebhookController {
       });
       res.status(201).json({ success: true, data: sub });
     } catch (err: any) {
-      const status = err.message?.includes('inválid') || err.message?.includes('http') ? 400 : 500;
-      sendError(res, err.message, null, status);
+      sendWebhookError(res, err);
     }
   }
 
@@ -101,7 +128,7 @@ export class WebhookController {
       }
       sendSuccess(res, sub);
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -141,8 +168,7 @@ export class WebhookController {
       }
       sendSuccess(res, sub);
     } catch (err: any) {
-      const status = err.message?.includes('inválid') || err.message?.includes('http') ? 400 : 500;
-      sendError(res, err.message, null, status);
+      sendWebhookError(res, err);
     }
   }
 
@@ -165,7 +191,7 @@ export class WebhookController {
       }
       sendSuccess(res, sub);
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -188,7 +214,7 @@ export class WebhookController {
       }
       sendSuccess(res, { deleted: true });
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -221,7 +247,7 @@ export class WebhookController {
       });
       sendSuccess(res, result);
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -244,7 +270,7 @@ export class WebhookController {
       }
       sendSuccess(res, delivery);
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -272,7 +298,7 @@ export class WebhookController {
       }
       sendSuccess(res, { queued: true });
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -300,7 +326,7 @@ export class WebhookController {
       }
       sendSuccess(res, { canceled: true });
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 
@@ -312,12 +338,12 @@ export class WebhookController {
     try {
       const counts = await WebhookDeliveryService.countByStatus(businessUnitId);
       sendSuccess(res, {
-        worker_enabled: process.env.WEBHOOK_WORKER_ENABLED === 'true',
+        worker_enabled: isWebhookWorkerEnabled(process.env.WEBHOOK_WORKER_ENABLED),
         worker_running: WebhookDispatcherWorker.isRunning(),
         deliveries:     counts,
       });
     } catch (err: any) {
-      sendError(res, err.message, null, 500);
+      sendWebhookError(res, err);
     }
   }
 

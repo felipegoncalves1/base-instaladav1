@@ -1,115 +1,176 @@
-import React, { useCallback, useEffect } from 'react';
-import { createPortal } from 'react-dom';
-import { AlertTriangle, Info } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
+import { Info, TriangleAlert } from 'lucide-react';
+import { Button } from './ui/Button';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { cn } from '../lib/utils';
 
-type ConfirmVariant = 'danger' | 'warning' | 'default';
+// ─── Diálogo de confirmação (UX-009, UX-018, D-13) ───────────────────────────
+// Radix AlertDialog: foco preso, foco inicial na saída segura, Esc cancela,
+// foco devolvido ao gatilho. A API antiga continua válida.
 
-const ICONS: Record<ConfirmVariant, React.ReactNode> = {
-  danger:  <AlertTriangle className="w-5 h-5 text-red-500" />,
-  warning: <AlertTriangle className="w-5 h-5 text-amber-500" />,
-  default: <Info className="w-5 h-5 text-blue-500" />,
+type ConfirmVariant = 'destructive' | 'danger' | 'warning' | 'default';
+
+/**
+ * Consequência padronizada (D-13). Gera a frase final da descrição:
+ * - reversible: inativar (pode ser reativado);
+ * - final: encerrar/cancelar ciclo (definitivo);
+ * - supportOnly: excluir (só o suporte recupera).
+ */
+export type ConfirmConsequence = 'reversible' | 'final' | 'supportOnly';
+
+export const CONSEQUENCE_TEXT: Record<ConfirmConsequence, string> = {
+  reversible: 'Você poderá reativar o registro depois, se precisar.',
+  final: 'Esta ação é definitiva e não pode ser desfeita.',
+  supportOnly: 'O registro deixará de aparecer no sistema e só o suporte conseguirá recuperá-lo.',
 };
 
-const CONFIRM_CLASSES: Record<ConfirmVariant, string> = {
-  danger:  'bg-red-500 hover:bg-red-600 text-white',
-  warning: 'bg-amber-500 hover:bg-amber-600 text-white',
-  default: 'bg-primary hover:bg-primary/90 text-white',
+const ICONS: Record<ConfirmVariant, React.ReactNode> = {
+  destructive: <TriangleAlert className="h-5 w-5 text-danger" aria-hidden="true" />,
+  danger:      <TriangleAlert className="h-5 w-5 text-danger" aria-hidden="true" />,
+  warning:     <TriangleAlert className="h-5 w-5 text-warning" aria-hidden="true" />,
+  default:     <Info className="h-5 w-5 text-info" aria-hidden="true" />,
+};
+
+const ICON_BG: Record<ConfirmVariant, string> = {
+  destructive: 'bg-danger-bg',
+  danger:      'bg-danger-bg',
+  warning:     'bg-warning-bg',
+  default:     'bg-info-bg',
 };
 
 export interface ConfirmDialogProps {
   open: boolean;
+  /** Título com verbo + objeto (ex.: "Cancelar ciclo"). */
   title?: string;
-  message: string;
+  /** Pergunta ou efeito principal (ex.: "O ciclo 123 será cancelado."). */
+  message: React.ReactNode;
+  /** Texto complementar sobre o efeito (opcional). */
+  description?: React.ReactNode;
+  /** Frase padrão de reversibilidade (D-13), adicionada ao fim da descrição. */
+  consequence?: ConfirmConsequence;
+  /** Rótulo da confirmação com verbo + objeto (ex.: "Cancelar ciclo"). */
   confirmLabel?: string;
+  /** Rótulo da saída segura. Padrão: "Voltar" em destructive; "Cancelar" nas demais. */
   cancelLabel?: string;
+  /** destructive = vermelho só aqui (D-09). danger é mantido por compatibilidade. */
   variant?: ConfirmVariant;
+  /** Mostra "Aguarde..." e bloqueia a confirmação. */
   loading?: boolean;
-  onConfirm: () => void;
+  /** Pode devolver Promise: enquanto pendente, cliques extras são ignorados. */
+  onConfirm: () => void | Promise<unknown>;
   onCancel: () => void;
+  /** Conteúdo extra (ex.: campo de motivo) entre a descrição e os botões. */
+  children?: React.ReactNode;
 }
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   open,
   title,
   message,
+  description,
+  consequence,
   confirmLabel = 'Confirmar',
-  cancelLabel = 'Cancelar',
+  cancelLabel,
   variant = 'danger',
   loading,
   onConfirm,
   onCancel,
+  children,
 }) => {
-  const handleEsc = useCallback((e: KeyboardEvent) => {
-    if (e.key === 'Escape') onCancel();
-  }, [onCancel]);
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useBodyScrollLock(open);
 
   useEffect(() => {
-    if (!open) return;
-    document.addEventListener('keydown', handleEsc);
-    const prev = document.body.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', handleEsc);
-      document.documentElement.style.overflow = '';
-      document.body.style.overflow = prev;
-    };
-  }, [open, handleEsc]);
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open) {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }, [open]);
 
-  const dialog = (
-    <div
-      className="fixed inset-0 z-[1000] flex items-center justify-center p-4"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby={title ? 'confirm-title' : undefined}
-      aria-describedby="confirm-message"
-    >
-      {/* Full-screen overlay */}
-      <div
-        className="absolute inset-0 bg-black/30 backdrop-blur-[2px]"
-        style={{ minHeight: '100dvh' }}
-        aria-hidden="true"
-        onClick={onCancel}
-      />
+  const busy = !!loading || pending;
+  const isDestructive = variant === 'destructive' || variant === 'danger';
+  const resolvedCancel = cancelLabel ?? (variant === 'destructive' ? 'Voltar' : 'Cancelar');
 
-      {/* Dialog box */}
-      <div
-        className="relative w-full max-w-sm bg-white rounded-xl shadow-[0_24px_64px_rgba(0,0,0,0.16)] p-6 animate-modal-in"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="flex items-start gap-3 mb-4">
-          <div className="flex-shrink-0 mt-0.5">{ICONS[variant]}</div>
-          <div className="min-w-0">
-            {title && (
-              <h3 id="confirm-title" className="text-sm font-semibold text-slate-800 mb-1">{title}</h3>
-            )}
-            <p id="confirm-message" className="text-sm text-slate-600 leading-relaxed">{message}</p>
+  const handleConfirm = () => {
+    if (busy || pendingRef.current) return;
+    const result = onConfirm();
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      pendingRef.current = true;
+      setPending(true);
+      (result as Promise<unknown>)
+        .catch(() => undefined)
+        .finally(() => {
+          pendingRef.current = false;
+          if (mountedRef.current) setPending(false);
+        });
+    }
+  };
+
+  const consequenceText = consequence ? CONSEQUENCE_TEXT[consequence] : null;
+
+  return (
+    <AlertDialog.Root open={open} onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-[1000] bg-slate-950/40 backdrop-blur-[2px] animate-fade-in" />
+        <AlertDialog.Content
+          aria-modal="true"
+          onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
+          className="fixed left-1/2 top-1/2 z-[1000] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl bg-white p-6 shadow-[0_24px_64px_rgba(15,23,42,0.18)] animate-modal-in focus:outline-none"
+        >
+          <div className="flex items-start gap-3">
+            <div className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', ICON_BG[variant])}>
+              {ICONS[variant]}
+            </div>
+            <div className="min-w-0 flex-1">
+              {title ? (
+                <AlertDialog.Title className="text-base font-semibold text-slate-900">{title}</AlertDialog.Title>
+              ) : (
+                <AlertDialog.Title className="sr-only">Confirmação</AlertDialog.Title>
+              )}
+              <AlertDialog.Description asChild>
+                <div className={cn('text-sm leading-relaxed text-slate-700', title && 'mt-1')}>
+                  <p>{message}</p>
+                  {(description || consequenceText) && (
+                    <p className="mt-2 text-slate-600">
+                      {description}
+                      {description && consequenceText ? ' ' : null}
+                      {consequenceText}
+                    </p>
+                  )}
+                </div>
+              </AlertDialog.Description>
+            </div>
           </div>
-        </div>
 
-        <div className="flex gap-2 justify-end mt-5">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={loading}
-            className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition disabled:opacity-50"
-          >
-            {cancelLabel}
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={loading}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition disabled:opacity-50 shadow-sm ${CONFIRM_CLASSES[variant]}`}
-          >
-            {loading ? 'Aguarde...' : confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+          {children && <div className="mt-4">{children}</div>}
+
+          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <AlertDialog.Cancel asChild>
+              <Button variant="secondary" disabled={busy}>
+                {resolvedCancel}
+              </Button>
+            </AlertDialog.Cancel>
+            <Button
+              variant={isDestructive ? 'danger' : 'primary'}
+              className={variant === 'warning' ? 'bg-warning-solid hover:bg-warning-fg' : undefined}
+              onClick={handleConfirm}
+              disabled={busy}
+              aria-busy={busy || undefined}
+            >
+              {busy ? 'Aguarde...' : confirmLabel}
+            </Button>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   );
-
-  return createPortal(dialog, document.body);
 };

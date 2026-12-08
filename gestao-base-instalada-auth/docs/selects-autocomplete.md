@@ -61,9 +61,9 @@ Permitido **somente** para listas que nunca crescem e não vêm de cadastro:
 
 ## Regras de escopo (BU / PROJECT_RESTRICTED)
 
-- Todos os lookups e listas são filtrados pela `activeBu` do usuário — middleware `activeBu` no backend injeta o `business_unit_id`.
+- Todos os lookups e listas são filtrados pela empresa ativa da sessão, conferida no servidor a cada requisição (bloco B04; o backend .NET aplica o filtro global de empresa).
 - Entidades `PROJECT_RESTRICTED` (base instalada por projeto, contratos por projeto) retornam apenas dados vinculados ao projeto/contrato acessível à BU.
-- **Nunca** carregar listas de entidades de outra BU. O filtro é implícito via `req.buId` no backend.
+- **Nunca** carregar listas de entidades de outra BU. O filtro é implícito no backend (filtro global de empresa do EF).
 
 ---
 

@@ -4,6 +4,18 @@ import { sendSuccess, sendError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { sanitizePayload } from '../../utils/sensitiveData';
 
+/**
+ * Erro de regra (4xx) mantém a mensagem; o resto vira o texto padrão da rota
+ * (antes o texto do driver do banco chegava ao usuário).
+ */
+function fail(res: Response, err: any, fallback: string, code: string): void {
+  const raw = Number(err?.status);
+  const status = Number.isInteger(raw) && raw >= 400 && raw < 500 ? raw : 500;
+  if (status >= 500) console.error('[domain-events]', err);
+  const message = status < 500 && typeof err?.message === 'string' && err.message ? err.message : fallback;
+  sendError(res, message, [], status, status < 500 && typeof err?.code === 'string' ? err.code : code);
+}
+
 export class DomainEventsController {
   static async list(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
@@ -39,7 +51,7 @@ export class DomainEventsController {
 
       sendSuccess(res, result, 'Eventos de domínio listados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar eventos.', [], err.status || 500, err.code || 'DOMAIN_EVENTS_LIST_ERROR');
+      fail(res, err, 'Erro ao listar eventos.', 'DOMAIN_EVENTS_LIST_ERROR');
     }
   }
 
@@ -77,18 +89,26 @@ export class DomainEventsController {
         'Evento carregado.',
       );
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar evento.', [], 500, err.code || 'DOMAIN_EVENT_DETAIL_ERROR');
+      fail(res, err, 'Erro ao carregar evento.', 'DOMAIN_EVENT_DETAIL_ERROR');
     }
   }
 
   static async getByAggregate(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const buId = req.activeBusinessUnitId!;
+      const scope = req.operationalScope!;
       const { aggregateType, aggregateId } = req.params;
-      const events = await DomainEventService.findEventsByAggregate(aggregateType, Number(aggregateId), buId);
+      const id = Number(aggregateId);
+      // Id que não é inteiro positivo não tem eventos (antes ia "= NaN" para o banco e dava 500).
+      if (!Number.isInteger(id) || id <= 0) {
+        sendSuccess(res, [], 'Eventos da entidade carregados.');
+        return;
+      }
+      const allowedProjectIds = scope?.isGlobalBuAccess === false ? scope.allowedProjectIds : null;
+      const events = await DomainEventService.findEventsByAggregate(aggregateType, id, buId, allowedProjectIds);
       sendSuccess(res, events, 'Eventos da entidade carregados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao buscar eventos.', [], 500, err.code || 'DOMAIN_EVENTS_AGGREGATE_ERROR');
+      fail(res, err, 'Erro ao buscar eventos.', 'DOMAIN_EVENTS_AGGREGATE_ERROR');
     }
   }
 }

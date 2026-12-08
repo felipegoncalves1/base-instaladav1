@@ -1,5 +1,7 @@
 # Evidências de Homologação — Gestão Base Instalada
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** registro histórico da homologação de 02/06/2026, feita com o backend Node (desligado). Os comandos `npm --prefix backend ...` e os seeds do Knex abaixo não existem mais: hoje `dotnet build`/`dotnet test` em `backend-dotnet/` e os dados vêm da carga + migrations ([seeds.md](seeds.md)). Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md).
+
 **Data da validação:** 2026-06-02  
 **Ambiente:** Local (http://localhost:5173 / http://localhost:3000)  
 **Versão:** P2 Lote 3 — Polimento Visual Final

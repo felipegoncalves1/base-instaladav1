@@ -1,5 +1,32 @@
 # Banco de Dados — Performance, Indexação e Integridade
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** o lote P3 abaixo descreve o **MySQL/Knex** do backend Node (desligado) e os scripts
+> `db:diagnostico`/`db:performance-report`/`db:seed-performance`, que **não foram portados** (motivo em
+> [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md)). Vale como histórico das regras de unicidade e das
+> consultas críticas. No SQL Server, os índices (inclusive os únicos filtrados) vêm das migrations do EF e são conferidos pela suíte
+> `Techub.BaseInstalada.SqlServer.Tests`. Para diagnosticar no SQL Server:
+>
+> ```sql
+> -- Tamanho e linhas por tabela
+> SELECT t.name AS tabela, SUM(p.rows) AS linhas, SUM(a.total_pages) * 8 / 1024 AS mb
+> FROM sys.tables t JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1)
+> JOIN sys.allocation_units a ON a.container_id = p.partition_id
+> GROUP BY t.name ORDER BY mb DESC;
+> -- Índices pouco usados e índices sugeridos pelo otimizador (desde a última reinicialização do serviço)
+> SELECT OBJECT_NAME(s.object_id) AS tabela, i.name AS indice, s.user_seeks, s.user_scans, s.user_updates
+> FROM sys.dm_db_index_usage_stats s JOIN sys.indexes i ON i.object_id = s.object_id AND i.index_id = s.index_id
+> WHERE s.database_id = DB_ID() ORDER BY s.user_seeks + s.user_scans;
+> SELECT d.statement AS tabela, d.equality_columns, d.inequality_columns, d.included_columns, gs.avg_user_impact
+> FROM sys.dm_db_missing_index_details d JOIN sys.dm_db_missing_index_groups g ON g.index_handle = d.index_handle
+> JOIN sys.dm_db_missing_index_group_stats gs ON gs.group_handle = g.index_group_handle
+> WHERE d.database_id = DB_ID() ORDER BY gs.avg_user_impact DESC;
+> -- Consultas mais caras (Query Store, se ligado)
+> SELECT TOP 20 qt.query_sql_text, rs.avg_duration / 1000 AS media_ms, rs.count_executions
+> FROM sys.query_store_runtime_stats rs JOIN sys.query_store_plan p ON p.plan_id = rs.plan_id
+> JOIN sys.query_store_query q ON q.query_id = p.query_id JOIN sys.query_store_query_text qt ON qt.query_text_id = q.query_text_id
+> ORDER BY rs.avg_duration DESC;
+> ```
+
 Lote técnico P3 — Gestão de Base Instalada.
 
 ---

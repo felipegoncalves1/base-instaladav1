@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Casos de uso da Base Instalada: services por módulo (sem MediatR), DTOs record com From(), validação FluentValidation e
+       as portas (interfaces) que o Data e a Api implementam. Sem ASP.NET e sem EF Core. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\Techub.Core.Application\Techub.Core.Application.csproj" />
+    <ProjectReference Include="..\Techub.BaseInstalada.Domain\Techub.BaseInstalada.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Techub.BaseInstalada.Application.Tests" />
+  </ItemGroup>
+
+  <!-- Catálogo de eventos de domínio gerado do Node (node tools/domain-event-catalog/generate.mjs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="Eventos\DomainEventCatalog.json" LogicalName="Techub.BaseInstalada.Application.Eventos.DomainEventCatalog.json" />
+  </ItemGroup>
+
+</Project>

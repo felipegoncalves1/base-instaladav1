@@ -1,5 +1,7 @@
 # Máquina de Estados do Ciclo (P2-C4)
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** a máquina de estados mudou no bloco B11 (ADR-038): igual à do OE, sem o legado Inativo, com Em movimentação; a regra vigente está em `backend-dotnet/src/Techub.BaseInstalada.Domain/Ciclos/CicloStateMachine.cs`. Este documento descreve a versão do Node e vale como histórico. Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md).
+
 ## Visão geral
 
 Cada ciclo da base instalada possui um campo `status` controlado por uma máquina de estados formal. Alterações diretas via PATCH/PUT são bloqueadas — toda mudança de status passa obrigatoriamente pelo endpoint `POST /v1/base-instalada/:id/transicionar-status`.
@@ -185,13 +187,13 @@ Modal de confirmação que coleta motivo, justificativa e data do evento, depois
 
 ## Migração (C4)
 
-Arquivo: `backend/src/database/migrations/20260609240000_c4_ciclo_state_machine.ts`
+Origem: migration C4 do Knex (hoje parte da migration de base `InitialCreate` do .NET; a regra vigente é de `B11_MaquinaEstadosConferenciaAditivo`)
 
 - Adiciona `ENCERRADO` ao enum `status` da tabela `base_instalada_ciclos`
 - Adiciona 12 campos complementares nullable
 - Cria tabela `ciclo_status_history`
 
-Para executar:
+Para aplicar (em `backend-dotnet/`, com a conexão só no processo):
 ```bash
-npm --prefix backend run migrate
+dotnet ef database update --project src/Techub.BaseInstalada.Data --startup-project src/Techub.BaseInstalada.Data
 ```

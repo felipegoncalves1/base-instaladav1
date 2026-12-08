@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Carga dos dados do MySQL atual (Node) para o SQL Server já migrado (ADR-026); como rodar (dry-run e execute): README.md, seção "Carga dos dados".
+    A ordem das tabelas, as colunas e os tipos de destino vêm do modelo do EF (Techub.BaseInstalada.Data), sem conexão; a origem é lida com o
+    MySqlConnector (MIT) e o destino gravado com o SqlBulkCopy (Microsoft.Data.SqlClient, via EF Core SqlServer).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Techub.BaseInstalada.DataLoad</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Techub.BaseInstalada.Data\Techub.BaseInstalada.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MySqlConnector" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Techub.BaseInstalada.DataLoad.Tests" />
+    <InternalsVisibleTo Include="Techub.BaseInstalada.SqlServer.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- Api HTTP da Base Instalada: controllers finos, autenticação JWT compatível com o Node e autorização por permissão. -->
+
+  <!--
+    Segredos de desenvolvimento (B15 parte 2, ADR-043): `dotnet user-secrets` com este id. Em Development a Api carrega os
+    user-secrets e as variáveis de ambiente continuam prevalecendo; o ambiente de testes (NODE_ENV=test) os descarta.
+    Cópia do antigo backend/.env: `npm run config:migrar` na raiz (README, "Configuração").
+  -->
+  <PropertyGroup>
+    <UserSecretsId>techub-base-instalada-api</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shared\Techub.Core.Api\Techub.Core.Api.csproj" />
+    <ProjectReference Include="..\Techub.BaseInstalada.Data\Techub.BaseInstalada.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="BCrypt.Net-Next" />
+    <PackageReference Include="MailKit" />
+    <PackageReference Include="Novell.Directory.Ldap.NETStandard" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Techub.BaseInstalada.Api.Tests" />
+  </ItemGroup>
+
+</Project>

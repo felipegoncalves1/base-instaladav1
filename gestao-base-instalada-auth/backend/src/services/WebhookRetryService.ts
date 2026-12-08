@@ -1,3 +1,5 @@
+import { isJsonObject, readStoredJson } from '../utils/storedJson';
+
 // Default delay after each failed attempt (indexed by newAttemptsCount).
 // Attempt 1 fires immediately (PENDING → first pick-up by worker).
 // After attempt 1 fails → delay[1] = 1 min.
@@ -11,9 +13,11 @@ export class WebhookRetryService {
     return [400, 401, 403, 422].includes(httpStatus);
   }
 
-  // 202 Accepted, 409 Conflict (idempotent) — treat as success
+  // Qualquer 2xx (200–299) e 409 Conflict (receptor já tinha a entrega — idempotente) = entregue.
+  // Antes só 202 e 409: um receptor que respondia 200 recebia a mesma entrega até DEAD_LETTER.
   static isSuccess(httpStatus: number | null): boolean {
-    return httpStatus === 202 || httpStatus === 409;
+    if (httpStatus === null) return false;
+    return (httpStatus >= 200 && httpStatus <= 299) || httpStatus === 409;
   }
 
   // null = timeout/network error → retry
@@ -44,17 +48,17 @@ export class WebhookRetryService {
     let delays = DEFAULT_DELAYS_MS;
     let jitterPercent = 0; // opt-in per subscription — off preserves today's exact timings
 
-    if (retryStrategyJson) {
-      try {
-        const parsed = JSON.parse(retryStrategyJson) as { delays?: number[]; jitterPercent?: number };
-        if (Array.isArray(parsed.delays) && parsed.delays.length > 0) {
-          delays = parsed.delays;
-        }
-        if (typeof parsed.jitterPercent === 'number' && parsed.jitterPercent > 0) {
-          jitterPercent = Math.min(parsed.jitterPercent, 100);
-        }
-      } catch {
-        // use defaults
+    // readStoredJson tolera o texto gravado em dobro por versões anteriores (antes a
+    // estratégia personalizada era ignorada); malformado = padrão.
+    const parsed = readStoredJson(retryStrategyJson);
+    if (isJsonObject(parsed)) {
+      const strategy = parsed as { delays?: unknown; jitterPercent?: unknown };
+      if (Array.isArray(strategy.delays) && strategy.delays.length > 0 &&
+          strategy.delays.every((d) => typeof d === 'number' && Number.isFinite(d) && d >= 0)) {
+        delays = strategy.delays as number[];
+      }
+      if (typeof strategy.jitterPercent === 'number' && strategy.jitterPercent > 0) {
+        jitterPercent = Math.min(strategy.jitterPercent, 100);
       }
     }
 

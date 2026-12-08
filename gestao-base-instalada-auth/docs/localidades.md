@@ -1,5 +1,9 @@
 # Localidades — Gestão Base Instalada
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** **obsoleto.** As Localidades foram convertidas em Clientes (loja) e Vínculos de Clientes na CLI-07
+> (bloco B08, ADR-035); a tela, as rotas e a permissão de Localidades saíram (`/api/v1/localidades` responde 404). Fica como histórico do modelo
+> anterior. Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md).
+
 ## Modelo conceitual
 
 ```

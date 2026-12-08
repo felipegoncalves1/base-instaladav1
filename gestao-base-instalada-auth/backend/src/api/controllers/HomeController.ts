@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { OperationalScopeService } from '../../services/OperationalScopeService';
 import { HomeService } from '../../services/HomeService';
@@ -15,7 +15,7 @@ export class HomeController {
 
       sendSuccess(res, data, 'Dados da tela Início carregados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar dados da Home.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao carregar dados da Home.');
     }
   }
 }

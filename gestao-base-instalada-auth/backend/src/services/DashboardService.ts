@@ -105,9 +105,12 @@ export class DashboardService {
         .count('id as count')
         .first(),
       // 5
+      // D-15 (B): "Ciclos ativos" conta só o STATUS ATIVO (mesma dimensão da
+      // distribuição "Ciclos por status" e do filtro da Base Instalada). Os
+      // demais indicadores seguem a situação do ciclo (ATIVO = não encerrado).
       cicloBase()
         .select(
-          db.raw("SUM(CASE WHEN bic.situacao = 'ATIVO' THEN 1 ELSE 0 END) as ciclosAtivos"),
+          db.raw("SUM(CASE WHEN bic.status = 'ATIVO' THEN 1 ELSE 0 END) as ciclosAtivos"),
           db.raw("SUM(CASE WHEN bic.situacao = 'ENCERRADO' THEN 1 ELSE 0 END) as ciclosEncerrados"),
           db.raw("SUM(CASE WHEN bic.nf_devolucao IS NOT NULL AND bic.situacao = 'ATIVO' THEN 1 ELSE 0 END) as ciclosEmDevolucao"),
           db.raw("COUNT(DISTINCT CASE WHEN bic.situacao = 'ATIVO' THEN bic.ativo_id ELSE NULL END) as ativosEmCicloAtivo"),

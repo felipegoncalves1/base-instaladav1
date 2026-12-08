@@ -1,7 +1,9 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendServiceError } from '../utils/response';
 import { ProjetosService } from '../../services/ProjetosService';
+import db from '../../config/db';
+import { attachVersion } from '../../utils/concurrency';
 
 function parseId(raw: string): number {
   const n = parseInt(raw, 10);
@@ -25,8 +27,7 @@ function actorId(req: AuthenticatedRequest): number { return req.user?.id ?? 1; 
 function buId(req: AuthenticatedRequest): number { return req.activeBusinessUnitId!; }
 
 function handleError(res: Response, err: any): void {
-  const status = err?.status ?? 500;
-  sendError(res, err.message || 'Erro interno.', null, status);
+  sendServiceError(res, err, 'Erro interno.');
 }
 
 export class ProjetosController {
@@ -52,6 +53,7 @@ export class ProjetosController {
   static async getProjeto(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const data = await ProjetosService.getProjetoById(parseId(req.params.id), buId(req));
+      await attachVersion(db, 'projetos', data as any); // versão para o conflito de edição
       sendSuccess(res, data, 'Projeto carregado.');
     } catch (err: any) {
       handleError(res, err);
@@ -85,11 +87,11 @@ export class ProjetosController {
 
   static async updateProjeto(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const { codigo_projeto, nome_projeto, descricao, segmento, data_inicio, data_fim, status, clienteIds } = req.body;
+      const { codigo_projeto, nome_projeto, descricao, segmento, data_inicio, data_fim, status, clienteIds, version } = req.body;
       await ProjetosService.updateProjeto(
         parseId(req.params.id),
         buId(req),
-        { codigo_projeto, nome_projeto, descricao, segmento, data_inicio, data_fim, status, clienteIds: parseClienteIds(clienteIds) },
+        { codigo_projeto, nome_projeto, descricao, segmento, data_inicio, data_fim, status, clienteIds: parseClienteIds(clienteIds), version } as any, // version: conflito de edição
         actorId(req),
         req.ip,
         req.get('user-agent')

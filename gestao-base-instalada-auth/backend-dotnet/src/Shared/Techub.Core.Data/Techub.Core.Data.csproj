@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Núcleo de acesso a dados comum às aplicações Techub (EF Core + SQL Server), empacotável como NuGet interno. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Techub.Core.Data</PackageId>
+    <Description>Base de DbContext com filtros globais (Business Unit e exclusão lógica), EntityConfig, repositório genérico, unidade de trabalho que traduz erros de unicidade (2601/2627) e concorrência, e interceptors de datas, escopo por BU e auditoria de alterações.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Techub.Core.Application\Techub.Core.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+  </ItemGroup>
+
+</Project>

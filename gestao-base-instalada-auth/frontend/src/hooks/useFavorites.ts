@@ -9,15 +9,24 @@ export interface UseFavoritesReturn {
   loading: boolean;
   toggling: string | null; // key currently toggling
   isFavorited: (key: string) => boolean;
-  toggle: (payload: FavoriteTogglePayload) => Promise<boolean>; // returns true if added
+  /**
+   * Alterna o favorito. Retorna true (adicionado), false (removido) ou
+   * null quando a gravação falhou — nesse caso a lista não muda (UX-026).
+   */
+  toggle: (payload: FavoriteTogglePayload) => Promise<boolean | null>;
+  /** Mensagem da última falha de gravação (ou null). */
+  error: string | null;
   reload: () => void;
 }
+
+export const FAVORITE_ERROR_MESSAGE = 'Não foi possível atualizar os favoritos. Tente novamente.';
 
 export function useFavorites(): UseFavoritesReturn {
   const { activeBU } = useAuth();
   const [favorites, setFavorites] = useState<UserFavorite[]>([]);
   const [loading, setLoading]   = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
+  const [error, setError]       = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeBU) return;
@@ -39,8 +48,9 @@ export function useFavorites(): UseFavoritesReturn {
     [favorites]
   );
 
-  const toggle = useCallback(async (payload: FavoriteTogglePayload): Promise<boolean> => {
+  const toggle = useCallback(async (payload: FavoriteTogglePayload): Promise<boolean | null> => {
     setToggling(payload.key);
+    setError(null);
     try {
       const result = await favoritesService.toggle(payload);
       if (result.added && result.favorite) {
@@ -50,11 +60,12 @@ export function useFavorites(): UseFavoritesReturn {
       }
       return result.added;
     } catch {
-      return false;
+      setError(FAVORITE_ERROR_MESSAGE);
+      return null;
     } finally {
       setToggling(null);
     }
   }, []);
 
-  return { favorites, loading, toggling, isFavorited, toggle, reload: load };
+  return { favorites, loading, toggling, isFavorited, toggle, error, reload: load };
 }

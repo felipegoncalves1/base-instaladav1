@@ -3,7 +3,7 @@
  * Tests for the dedicated approval page
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AprovacaoUsuarios } from '../pages/AprovacaoUsuarios';
 
@@ -62,9 +62,10 @@ describe('AprovacaoUsuarios — permissões', () => {
     await waitFor(() => expect(screen.getByText(/Acesso negado/i)).toBeInTheDocument());
   });
 
-  it('mostra tela com permissão read', async () => {
+  it('mostra tela com permissão read (h1 único)', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('Aprovação de Usuários')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Aprovação de Usuários' })).toBeInTheDocument());
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
   it('NÃO chama API sem permissão', async () => {
@@ -92,12 +93,45 @@ describe('AprovacaoUsuarios — listagem', () => {
     await waitFor(() => expect(screen.getByText(/Nenhum cadastro pendente/i)).toBeInTheDocument());
   });
 
-  it('mostra badge de tipo de autenticação', async () => {
+  it('mostra o tipo de login com o glossário (Local / Rede (AD))', async () => {
     renderPage();
+    const table = await screen.findByRole('table', { name: 'Cadastros aguardando aprovação' });
     await waitFor(() => {
-      expect(screen.getByText('Local')).toBeInTheDocument();
-      // AD / LDAP appears in the badge + in the filter select — use getAllByText
-      expect(screen.getAllByText('AD / LDAP').length).toBeGreaterThan(0);
+      expect(within(table).getByText('Local')).toBeInTheDocument();
+      expect(within(table).getByText('Rede (AD)')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('AD / LDAP')).not.toBeInTheDocument();
+  });
+
+  it('mostra o status com rótulo legível, não o código', async () => {
+    renderPage();
+    const table = await screen.findByRole('table', { name: 'Cadastros aguardando aprovação' });
+    await waitFor(() => expect(within(table).getAllByText('Pendente')).toHaveLength(2));
+    expect(within(table).queryByText('PENDENTE')).not.toBeInTheDocument();
+  });
+
+  it('mostra erro com "Tentar novamente" e refaz a consulta', async () => {
+    vi.mocked(api.get).mockRejectedValueOnce({ response: { data: { error: 'Falha de rede' } } });
+    renderPage();
+    expect(await screen.findByText('Não foi possível carregar os cadastros pendentes.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/ }));
+    await waitFor(() => expect(screen.getByText('Felipe Test')).toBeInTheDocument());
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('busca sem diferenciar acentos e oferece "Limpar filtros" quando não há resultado', async () => {
+    renderPage();
+    await waitFor(() => screen.getByText('Felipe Test'));
+    fireEvent.change(screen.getByLabelText('Buscar cadastros'), { target: { value: 'ÁNA' } });
+    await waitFor(() => expect(screen.queryByText('Felipe Test')).not.toBeInTheDocument());
+    expect(screen.getByText('Ana AD')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Buscar cadastros'), { target: { value: 'zzz' } });
+    expect(await screen.findByText('Nenhum cadastro encontrado para os filtros aplicados.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }));
+    await waitFor(() => {
+      expect(screen.getByText('Felipe Test')).toBeInTheDocument();
+      expect(screen.getByText('Ana AD')).toBeInTheDocument();
     });
   });
 });

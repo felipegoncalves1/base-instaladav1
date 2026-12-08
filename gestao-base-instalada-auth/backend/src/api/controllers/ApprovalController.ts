@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { ApprovalService } from '../../services/ApprovalService';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 
 export class ApprovalController {
@@ -31,7 +31,7 @@ export class ApprovalController {
         }
       }, 'Token válido.');
     } catch (err: any) {
-      sendError(res, err.message || 'Token inválido.');
+      sendServiceError(res, err, 'Token inválido.', 400);
     }
   }
 
@@ -44,20 +44,20 @@ export class ApprovalController {
       return;
     }
 
-    const actorId = req.user ? req.user.id : 1; // default to first seeded admin if not authenticated (link approval bypass)
-
+    // Rota pública (o token é a autorização): sem autor na trilha (nulo + via: 'link').
+    // Antes gravava o usuário 1 ("primeiro admin") como quem aprovou.
     try {
       await ApprovalService.approve(
         token,
         parseInt(role_id, 10),
         parseInt(business_unit_id, 10),
-        actorId,
+        null,
         req.ip,
         req.get('user-agent')
       );
       sendSuccess(res, null, 'Usuário aprovado e ativado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao aprovar usuário.');
+      sendServiceError(res, err, 'Erro ao aprovar usuário.', 400);
     }
   }
 
@@ -70,19 +70,18 @@ export class ApprovalController {
       return;
     }
 
-    const actorId = req.user ? req.user.id : 1;
-
+    // Rota pública: sem autor na trilha (nulo + via: 'link'), como na aprovação pelo link.
     try {
       await ApprovalService.reject(
         token,
         rejection_reason,
-        actorId,
+        null,
         req.ip,
         req.get('user-agent')
       );
       sendSuccess(res, null, 'Solicitação de usuário rejeitada.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao rejeitar usuário.');
+      sendServiceError(res, err, 'Erro ao rejeitar usuário.', 400);
     }
   }
 
@@ -93,7 +92,7 @@ export class ApprovalController {
       const data = await ApprovalService.listPending();
       sendSuccess(res, data, 'Aprovações pendentes listadas.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar pendentes.', null, 500);
+      sendServiceError(res, err, 'Erro ao listar pendentes.');
     }
   }
 
@@ -111,15 +110,18 @@ export class ApprovalController {
       );
       sendSuccess(res, null, 'Usuário aprovado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao aprovar usuário.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao aprovar usuário.');
     }
   }
 
   public static async adminReject(req: AuthenticatedRequest, res: Response): Promise<void> {
     const userId = Number(req.params.userId);
-    const { rejection_reason } = req.body;
+    // A gaveta de aprovação (ApprovalUserDrawer) envia `reason`; o link público envia
+    // `rejection_reason`. Aceitar só o segundo fazia a rejeição pela gaveta dar sempre 400.
+    const raw = req.body?.rejection_reason ?? req.body?.reason;
+    const rejection_reason = typeof raw === 'string' ? raw.trim() : '';
     if (!userId || !rejection_reason) {
-      sendError(res, 'userId e rejection_reason são obrigatórios.', null, 400);
+      sendError(res, 'userId e rejection_reason são obrigatórios.', [{ field: 'rejection_reason', message: 'Informe o motivo da rejeição.' }], 400);
       return;
     }
     try {
@@ -129,7 +131,7 @@ export class ApprovalController {
       );
       sendSuccess(res, null, 'Usuário rejeitado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao rejeitar usuário.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao rejeitar usuário.');
     }
   }
 
@@ -140,7 +142,7 @@ export class ApprovalController {
       const detail = await ApprovalService.getPendingDetail(Number(userId));
       sendSuccess(res, detail, 'Detalhe do cadastro pendente.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar detalhe.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao carregar detalhe.');
     }
   }
 
@@ -166,7 +168,7 @@ export class ApprovalController {
       sendSuccess(res, null, 'Usuário aprovado e acesso configurado com sucesso.');
       void observation; // observation is for audit log (could be added to ApprovalService later)
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao aprovar usuário.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao aprovar usuário.');
     }
   }
 }

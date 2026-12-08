@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
 
@@ -18,7 +18,7 @@ vi.mock('../services/baseInstaladaService', () => ({
 import { baseInstaladaService } from '../services/baseInstaladaService';
 import { CicloActionsBar, StatusTransitionModal } from '../components/StatusTransitionModal';
 import type { TransitionTarget } from '../utils/cicloStatusHelpers';
-import { getLocalNextTransitions, cicloStatusLabel, isTerminal, cicloStatusBadgeClass } from '../utils/cicloStatusHelpers';
+import { getLocalNextTransitions, cicloStatusLabel, isTerminal, cicloStatusBadgeClass, podeCancelar, podeEncerrar } from '../utils/cicloStatusHelpers';
 
 // ─── cicloStatusHelpers ───────────────────────────────────────────────────────
 
@@ -48,7 +48,10 @@ describe('cicloStatusHelpers — isTerminal', () => {
   it('identifica statuses terminais', () => {
     expect(isTerminal('CANCELADO')).toBe(true);
     expect(isTerminal('ENCERRADO')).toBe(true);
-    expect(isTerminal('INATIVO')).toBe(true);
+  });
+
+  it('INATIVO (legado) não está na lista de finais — saiu da máquina de estados (bloco B11, ABI-07: convertido em Encerrado)', () => {
+    expect(isTerminal('INATIVO')).toBe(false);
   });
 
   it('não marca ATIVO como terminal', () => {
@@ -79,13 +82,37 @@ describe('cicloStatusHelpers — getLocalNextTransitions', () => {
     expect(statuses).toContain('CANCELADO');
   });
 
-  it('ATIVO retorna EM_PROCESSO_DEVOLUCAO e ENCERRADO (não CANCELADO)', () => {
+  it('ATIVO retorna as transições do backend (devolução e encerramento), sem retroceder nem cancelar', () => {
+    // Fonte da verdade (bloco B11, ABI-07): a tabela do CicloStateMachine do .NET (RN-BI-04 do OE) — Ativo → Em processo de devolução,
+    // Devolvido e Encerrado; Ativo → Cancelado deixou de existir; Ativo → Em movimentação é só da Troca de Endereço.
     const next = getLocalNextTransitions('ATIVO', 'ATIVO');
     const statuses = next.map(t => t.status);
-    expect(statuses).toContain('EM_PROCESSO_DEVOLUCAO');
-    expect(statuses).toContain('ENCERRADO');
-    expect(statuses).not.toContain('CANCELADO');
+    expect(statuses).toEqual(['EM_PROCESSO_DEVOLUCAO', 'DEVOLVIDO', 'ENCERRADO']);
     expect(statuses).not.toContain('PENDENTE');
+    expect(statuses).not.toContain('EM_IMPLANTACAO');
+    expect(statuses).not.toContain('CANCELADO');
+    expect(statuses).not.toContain('EM_MOVIMENTACAO');
+  });
+
+  it('EM_PROCESSO_DEVOLUCAO não volta a Ativo nem cancela pela tela', () => {
+    expect(getLocalNextTransitions('EM_PROCESSO_DEVOLUCAO', 'ATIVO').map(t => t.status)).toEqual(['DEVOLVIDO', 'ENCERRADO']);
+  });
+
+  it('EM_MOVIMENTACAO não tem passagens pela tela (só pela Troca de Endereço)', () => {
+    expect(getLocalNextTransitions('EM_MOVIMENTACAO', 'ATIVO')).toHaveLength(0);
+  });
+
+  it('sem base_instalada excluir, o Cancelado não é oferecido', () => {
+    expect(getLocalNextTransitions('PENDENTE', 'ATIVO', false).map(t => t.status)).not.toContain('CANCELADO');
+    expect(getLocalNextTransitions('PENDENTE', 'ATIVO', true).map(t => t.status)).toContain('CANCELADO');
+  });
+
+  it('podeEncerrar e podeCancelar seguem a tabela (ABI-07)', () => {
+    for (const s of ['PENDENTE', 'EM_IMPLANTACAO', 'ATIVO', 'EM_PROCESSO_DEVOLUCAO', 'DEVOLVIDO']) expect(podeEncerrar(s)).toBe(true);
+    for (const s of ['EM_MOVIMENTACAO', 'ENCERRADO', 'CANCELADO']) expect(podeEncerrar(s)).toBe(false);
+    expect(podeCancelar('PENDENTE')).toBe(true);
+    expect(podeCancelar('EM_IMPLANTACAO')).toBe(true);
+    for (const s of ['ATIVO', 'EM_PROCESSO_DEVOLUCAO', 'DEVOLVIDO', 'EM_MOVIMENTACAO']) expect(podeCancelar(s)).toBe(false);
   });
 
   it('ENCERRADO retorna lista vazia', () => {
@@ -106,9 +133,8 @@ describe('cicloStatusHelpers — getLocalNextTransitions', () => {
     expect(next).toHaveLength(0);
   });
 
-  it('INATIVO com situacao ATIVO retorna ENCERRADO', () => {
-    const next = getLocalNextTransitions('INATIVO', 'ATIVO');
-    expect(next.map(t => t.status)).toContain('ENCERRADO');
+  it('INATIVO (legado) com situacao ATIVO não tem passagens (saiu da máquina de estados, bloco B11)', () => {
+    expect(getLocalNextTransitions('INATIVO', 'ATIVO')).toHaveLength(0);
   });
 });
 
@@ -161,6 +187,19 @@ describe('CicloActionsBar', () => {
     });
   });
 
+  it('botões de transição são neutros, inclusive Encerrar e Cancelar (D-09)', () => {
+    const comCancelar: TransitionTarget[] = [
+      ...NEXT_ATIVO,
+      { status: 'CANCELADO', label: 'Cancelado', requires: ['motivo'], enabled: true },
+    ];
+    render(<CicloActionsBar {...defaultProps} proximasTransicoes={comCancelar} />);
+    const grupo = screen.getByRole('group', { name: 'Mudar status do ciclo' });
+    for (const btn of within(grupo).getAllByRole('button')) {
+      expect(btn.className).toContain('bg-white');
+      expect(btn.className).not.toMatch(/bg-(red|orange|green|blue|danger|primary)/);
+    }
+  });
+
   it('botão desabilitado tem cursor-not-allowed e não abre modal', () => {
     const disabledTransitions: TransitionTarget[] = [
       { status: 'EM_PROCESSO_DEVOLUCAO', label: 'Em devolução', requires: ['motivo'], enabled: false, reason: 'Requer motivo' },
@@ -207,18 +246,54 @@ describe('StatusTransitionModal', () => {
     expect(screen.getByText('Em processo de devolução')).toBeTruthy();
   });
 
-  it('exibe campo de motivo para transições que requerem', () => {
+  it('abre em diálogo acessível (AppModal) com título', () => {
     render(<StatusTransitionModal {...defaultProps} />);
-    expect(screen.getByPlaceholderText(/Descreva o motivo \(obrigatório\)/)).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'Solicitar devolução' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
   });
 
-  it('bloqueia envio sem motivo quando motivo é obrigatório', async () => {
+  // Bloco B11 (ABI-10): na passagem a Ativo, a Data de Implantação é obrigatória e não assume a data de hoje.
+  it('passagem a Ativo pede a Data de Implantação, sem valor padrão', async () => {
+    render(<StatusTransitionModal {...defaultProps} currentStatus="EM_IMPLANTACAO"
+      target={{ status: 'ATIVO', label: 'Ativo', requires: ['data_evento'], enabled: true }} />);
+    const data = screen.getByLabelText(/Data de Implantação/) as HTMLInputElement;
+    expect(data.value).toBe('');
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button').at(-1)!);
+    expect((await screen.findAllByText('Informe a Data de Implantação.')).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText(/Data de Implantação/)).toHaveAttribute('aria-invalid', 'true');
+    expect(baseInstaladaService.transicionarStatus).not.toHaveBeenCalled();
+  });
+
+  it('passagem a Ativo envia a Data de Implantação informada', async () => {
+    vi.mocked(baseInstaladaService.transicionarStatus).mockResolvedValueOnce({
+      data: { data: { status: 'ATIVO', situacao: 'ATIVO', proximas_transicoes: [] } },
+    } as any);
+    render(<StatusTransitionModal {...defaultProps} currentStatus="EM_IMPLANTACAO"
+      target={{ status: 'ATIVO', label: 'Ativo', requires: ['data_evento'], enabled: true }} />);
+    fireEvent.change(screen.getByLabelText(/Data de Implantação/), { target: { value: '2026-11-20' } });
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByRole('button').at(-1)!);
+    await waitFor(() => expect(baseInstaladaService.transicionarStatus).toHaveBeenCalledWith(1, expect.objectContaining({
+      status: 'ATIVO', data_evento: '2026-11-20',
+    })));
+  });
+
+  it('exibe campo de motivo obrigatório para transições que requerem', () => {
     render(<StatusTransitionModal {...defaultProps} />);
-    // Clica no botão de confirmar no footer (não no h2 do header)
+    expect(screen.getByLabelText('Motivo')).toHaveAttribute('aria-required', 'true');
+    expect(screen.getByPlaceholderText(/Descreva o motivo/)).toBeTruthy();
+  });
+
+  it('bloqueia envio sem motivo, com erro junto ao campo', async () => {
+    render(<StatusTransitionModal {...defaultProps} />);
+    // Botão de confirmar no rodapé (o título é um h2)
     fireEvent.click(screen.getByRole('button', { name: 'Solicitar devolução' }));
     await waitFor(() => {
-      expect(screen.getByText(/motivo é obrigatório/i)).toBeTruthy();
+      expect(screen.getAllByText(/motivo é obrigatório/i).length).toBeGreaterThan(0);
     });
+    const motivo = screen.getByLabelText('Motivo');
+    expect(motivo).toHaveAttribute('aria-invalid', 'true');
+    expect(motivo).toHaveAccessibleDescription(/motivo é obrigatório/i);
+    await waitFor(() => expect(motivo).toHaveFocus());
     expect(baseInstaladaService.transicionarStatus).not.toHaveBeenCalled();
   });
 
@@ -238,6 +313,20 @@ describe('StatusTransitionModal', () => {
         justificativa: undefined,
         data_evento: expect.any(String),
       });
+    });
+  });
+
+  it('envia a versão carregada do ciclo (bloco B10, ABI-14: o servidor recusa o ciclo alterado nesse meio-tempo)', async () => {
+    vi.mocked(baseInstaladaService.transicionarStatus).mockResolvedValueOnce({
+      data: { data: { status: 'EM_PROCESSO_DEVOLUCAO', situacao: 'ATIVO', proximas_transicoes: [] } },
+    } as any);
+
+    render(<StatusTransitionModal {...defaultProps} version={4} />);
+    fireEvent.change(screen.getByPlaceholderText(/Descreva o motivo/), { target: { value: 'Contrato encerrado' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Solicitar devolução' }));
+
+    await waitFor(() => {
+      expect(baseInstaladaService.transicionarStatus).toHaveBeenCalledWith(1, expect.objectContaining({ status: 'EM_PROCESSO_DEVOLUCAO', version: 4 }));
     });
   });
 
@@ -277,15 +366,19 @@ describe('StatusTransitionModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('exibe aviso de ação irreversível para ações danger (CANCELADO)', () => {
+  it('ação final (CANCELADO) usa confirmação destrutiva com consequência definitiva (D-09/D-13)', () => {
     const targetCancelar: TransitionTarget = { status: 'CANCELADO', label: 'Cancelado', requires: ['motivo'], enabled: true };
     render(<StatusTransitionModal {...defaultProps} target={targetCancelar} />);
-    expect(screen.getAllByText(/Esta ação é irreversível/i).length).toBeGreaterThan(0);
+    const alerta = screen.getByRole('alertdialog', { name: 'Cancelar ciclo' });
+    expect(within(alerta).getByText(/definitiva e não pode ser desfeita/i)).toBeTruthy();
+    expect(within(alerta).getByRole('button', { name: 'Voltar' })).toBeTruthy();
+    expect(within(alerta).getByRole('button', { name: 'Cancelar ciclo' }).className).toContain('bg-danger-solid');
   });
 
-  it('não exibe aviso irreversível para ações não-danger', () => {
+  it('não exibe aviso definitivo para ações que não são finais', () => {
     render(<StatusTransitionModal {...defaultProps} target={TARGET_DEVOLUCAO} />);
-    expect(screen.queryByText(/Esta ação é irreversível/i)).toBeNull();
+    expect(screen.queryByText(/definitiva e não pode ser desfeita/i)).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('ENCERRADO requer motivo e bloqueia envio sem ele', async () => {
@@ -294,5 +387,27 @@ describe('StatusTransitionModal', () => {
     await waitFor(() => {
       expect(screen.getByText(/motivo é obrigatório/i)).toBeTruthy();
     });
+    expect(baseInstaladaService.transicionarStatus).not.toHaveBeenCalled();
+  });
+
+  it('ENCERRADO com motivo chama a transição', async () => {
+    vi.mocked(baseInstaladaService.transicionarStatus).mockResolvedValueOnce({
+      data: { data: { status: 'ENCERRADO', situacao: 'ENCERRADO', proximas_transicoes: [] } },
+    } as any);
+    const onSuccess = vi.fn();
+    render(<StatusTransitionModal {...defaultProps} target={TARGET_ENCERRADO} currentStatus="DEVOLVIDO" onSuccess={onSuccess} />);
+    fireEvent.change(screen.getByLabelText('Motivo'), { target: { value: 'Fim do contrato' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Encerrar ciclo' }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('ENCERRADO', 'ENCERRADO', []));
+    expect(baseInstaladaService.transicionarStatus).toHaveBeenCalledWith(1, expect.objectContaining({ status: 'ENCERRADO', motivo: 'Fim do contrato' }));
+  });
+
+  it('cancelar com alterações pede confirmação de descarte (UX-014)', async () => {
+    const onClose = vi.fn();
+    render(<StatusTransitionModal {...defaultProps} onClose={onClose} />);
+    fireEvent.change(screen.getByLabelText('Motivo'), { target: { value: 'rascunho' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(await screen.findByText('Descartar alterações?')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

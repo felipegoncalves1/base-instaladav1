@@ -5,6 +5,17 @@ import db from '../config/db';
 import { env } from '../config/env';
 import { AuditService } from './AuditService';
 import { DirectoryUser, LdapAuthenticationFailure, LdapService } from './LdapService';
+import { isFlagSet, PasswordChangeService, type PasswordChangeInput } from './PasswordChangeService';
+import { AppError } from '../api/errors/AppError';
+
+/**
+ * Hash do refresh token INTEIRO: "sha256:" + hex(SHA-256(token em UTF-8)).
+ * Antes era bcrypt, que só lê os 72 primeiros bytes — o JWT tem ~200, então o
+ * hash cobria quase só o cabeçalho. O backend .NET usa exatamente este formato.
+ */
+export function hashRefreshToken(token: string): string {
+  return `sha256:${crypto.createHash('sha256').update(token, 'utf8').digest('hex')}`;
+}
 
 interface SessionUser {
   id: number;
@@ -133,8 +144,7 @@ export class AuthService {
     trx?: any
   ) {
     const query = trx || db;
-    const salt = await bcrypt.genSalt(10);
-    const tokenHash = await bcrypt.hash(refreshToken, salt);
+    const tokenHash = hashRefreshToken(refreshToken);
     const decodedRefresh = jwt.decode(refreshToken) as { exp: number } | null;
     const expiresAt = decodedRefresh?.exp ? new Date(decodedRefresh.exp * 1000) : null;
 
@@ -159,24 +169,24 @@ export class AuthService {
 
   private static async findRefreshTokenRecordForUser(userId: number, refreshToken: string, trx?: any) {
     const query = trx || db;
-    const records = await query('refresh_tokens')
-      .where({ user_id: userId })
-      .orderBy('created_at', 'desc');
-
-    for (const record of records) {
-      const matched = await bcrypt.compare(refreshToken, record.token_hash);
-      if (matched) {
-        return record;
-      }
-    }
-
-    return null;
+    // Busca direta pelo hash do token inteiro. Registros antigos (bcrypt, "$2…")
+    // nunca casam: a sessão antiga pede novo login uma vez.
+    const record = await query('refresh_tokens')
+      .where({ user_id: userId, token_hash: hashRefreshToken(refreshToken) })
+      .first();
+    return record ?? null;
   }
 
-  private static async issueSession(user: any, ip?: string, userAgent?: string) {
+  /** Novo par access + refresh token para a conta (sem auditar login). */
+  private static async issueTokens(user: any, ip?: string, userAgent?: string) {
     const { accessToken, expiresInSeconds } = await this.buildAccessToken(user);
     const refreshToken = this.buildRefreshToken(user);
     await this.storeRefreshToken(user.id, refreshToken, ip, userAgent);
+    return { accessToken, refreshToken, expiresIn: expiresInSeconds };
+  }
+
+  private static async issueSession(user: any, ip?: string, userAgent?: string) {
+    const { accessToken, refreshToken, expiresIn: expiresInSeconds } = await this.issueTokens(user, ip, userAgent);
 
     await AuditService.log({
       actorUserId: user.id,
@@ -252,8 +262,55 @@ export class AuthService {
       .first();
   }
 
-  private static async upsertAdUser(adUser: DirectoryUser, loginInput: string, ip?: string, userAgent?: string): Promise<any> {
-    const adLogin = String(adUser.login || loginInput || '').trim();
+  public static readonly AD_ACCOUNT_AMBIGUOUS_MESSAGE =
+    'Há mais de um cadastro possível para este usuário do AD (o login e o e-mail do AD apontam para contas diferentes). Procure o administrador para corrigir o cadastro.';
+
+  /**
+   * Sincronização do login AD: cadastro local que recebe os dados do AD.
+   *
+   * Procura (só contas não excluídas, sem diferenciar maiúsculas) pelo login do AD e,
+   * se não achar, pelo e-mail do AD. Com a conta que fez o login (`localUser`):
+   *  - achou essa mesma conta → sincroniza;
+   *  - não achou nada → sincroniza a própria `localUser` (sem trocar login nem e-mail,
+   *    que são o que a pessoa digita para entrar) — nunca cria outra conta PENDENTE;
+   *  - achou OUTRA conta → dois cadastros possíveis: recusa (não escolhe no escuro).
+   * Antes procurava só pelo login/e-mail do AD e, quando o cadastro local tinha outro
+   * login (ex.: "jsilva" × sAMAccountName "joao.silva"), criava uma conta PENDENTE nova.
+   */
+  public static resolveAdAccount(
+    byLogin: Array<{ id: number }>,
+    byEmail: Array<{ id: number }>,
+    localUser: { id: number } | null,
+  ): { kind: 'existing'; user: any; matchedBy: 'login' | 'email' | 'local' } | { kind: 'create' } | { kind: 'ambiguous'; userIds: number[] } {
+    const uniqueIds = (rows: Array<{ id: number }>) => [...new Set(rows.map((row) => Number(row.id)))];
+
+    let candidate: any = null;
+    let matchedBy: 'login' | 'email' = 'login';
+    if (byLogin.length > 0) {
+      if (uniqueIds(byLogin).length > 1) return { kind: 'ambiguous', userIds: uniqueIds(byLogin) };
+      candidate = byLogin[0];
+    } else if (byEmail.length > 0) {
+      if (uniqueIds(byEmail).length > 1) return { kind: 'ambiguous', userIds: uniqueIds(byEmail) };
+      candidate = byEmail[0];
+      matchedBy = 'email';
+    }
+
+    if (candidate && localUser && Number(candidate.id) !== Number(localUser.id)) {
+      return { kind: 'ambiguous', userIds: [Number(localUser.id), Number(candidate.id)] };
+    }
+    if (candidate) return { kind: 'existing', user: candidate, matchedBy };
+    if (localUser) return { kind: 'existing', user: localUser, matchedBy: 'local' };
+    return { kind: 'create' };
+  }
+
+  private static async upsertAdUser(
+    adUser: DirectoryUser,
+    localUser: any | null,
+    loginInput: string,
+    ip?: string,
+    userAgent?: string
+  ): Promise<any> {
+    const adLogin = String(adUser.login || localUser?.login || loginInput || '').trim();
     const adName = String(adUser.name || adLogin).trim();
     const adEmailRaw = String(adUser.email || '').trim();
     const fallbackDomain = this.DEFAULT_AD_DOMAIN;
@@ -261,27 +318,35 @@ export class AuthService {
     const adDepartment = adUser.department ? String(adUser.department).trim() : null;
     const adTitle = adUser.title ? String(adUser.title).trim() : null;
 
-    const localUser = await db.transaction(async (trx) => {
-      let existing = await trx('users')
-        .where({ deleted_at: null, login: adLogin })
-        .first();
+    // Conferência de login/e-mail livre: o índice único vale também para contas
+    // excluídas — gravar um valor delas quebrava a sincronização (erro de banco).
+    const takenByOther = async (trx: any, field: 'login' | 'email', value: string, exceptId?: number) => {
+      const query = trx('users').where(field, value);
+      if (exceptId) query.andWhereNot({ id: exceptId });
+      return Boolean(await query.first('id'));
+    };
 
-      if (!existing && adEmail) {
-        existing = await trx('users')
-          .where({ deleted_at: null, email: adEmail })
-          .first();
+    const outcome = await db.transaction(async (trx) => {
+      const byLogin = adLogin
+        ? await trx('users').whereNull('deleted_at').whereRaw('LOWER(login) = LOWER(?)', [adLogin]).select('*').limit(2)
+        : [];
+      const byEmail = (!Array.isArray(byLogin) || byLogin.length === 0) && adEmail
+        ? await trx('users').whereNull('deleted_at').whereRaw('LOWER(email) = LOWER(?)', [adEmail]).select('*').limit(2)
+        : [];
+
+      const resolution = AuthService.resolveAdAccount(
+        Array.isArray(byLogin) ? byLogin : [],
+        Array.isArray(byEmail) ? byEmail : [],
+        localUser ?? null,
+      );
+
+      if (resolution.kind === 'ambiguous') {
+        return { ambiguous: resolution.userIds };
       }
 
-      if (!existing) {
-        if (!adEmail) {
+      if (resolution.kind === 'create') {
+        if (!adEmail || await takenByOther(trx, 'email', adEmail)) {
           adEmail = `${adLogin}.${Date.now()}@${fallbackDomain}`;
-        } else {
-          const emailConflict = await trx('users')
-            .where({ deleted_at: null, email: adEmail })
-            .first();
-          if (emailConflict) {
-            adEmail = `${adLogin}.${Date.now()}@${fallbackDomain}`;
-          }
         }
 
         const [newUserId] = await trx('users').insert({
@@ -295,7 +360,7 @@ export class AuthService {
           department: adDepartment
         });
 
-        await AuditService.log({
+        await AuditService.logWith(trx, {
           actorUserId: null,
           targetUserId: newUserId,
           action: 'criacao_usuario_ad_auto',
@@ -315,9 +380,10 @@ export class AuthService {
           }
         });
 
-        return trx('users').where({ id: newUserId }).first();
+        return { user: await trx('users').where({ id: newUserId }).first() };
       }
 
+      const existing = resolution.user;
       const updatePayload: Record<string, any> = {
         name: adName,
         auth_type: 'ad',
@@ -325,31 +391,20 @@ export class AuthService {
         department: adDepartment
       };
 
-      if (adEmail) {
-        const emailConflict = await trx('users')
-          .where({ deleted_at: null, email: adEmail })
-          .andWhereNot({ id: existing.id })
-          .first();
-
-        if (!emailConflict) {
+      // Conta achada pelo login/e-mail do AD: alinha e-mail e login com o AD (se livres).
+      // Conta achada só pelo que a pessoa digitou: mantém login e e-mail.
+      if (resolution.matchedBy !== 'local') {
+        if (adEmail && adEmail !== existing.email && !(await takenByOther(trx, 'email', adEmail, existing.id))) {
           updatePayload.email = adEmail;
         }
-      }
-
-      if (adLogin && adLogin !== existing.login) {
-        const loginConflict = await trx('users')
-          .where({ deleted_at: null, login: adLogin })
-          .andWhereNot({ id: existing.id })
-          .first();
-
-        if (!loginConflict) {
+        if (adLogin && adLogin !== existing.login && !(await takenByOther(trx, 'login', adLogin, existing.id))) {
           updatePayload.login = adLogin;
         }
       }
 
       await trx('users').where({ id: existing.id }).update(updatePayload);
 
-      await AuditService.log({
+      await AuditService.logWith(trx, {
         actorUserId: existing.id,
         targetUserId: existing.id,
         action: 'atualizacao_usuario_ad_sync',
@@ -358,20 +413,45 @@ export class AuthService {
         result: 'SUCCESS',
         ipAddress: ip,
         userAgent,
-        newValues: {
-          name: adName,
-          email: adEmail,
-          login: adLogin,
-          auth_type: 'ad',
-          position: adTitle,
-          department: adDepartment
-        }
+        oldValues: {
+          name: existing.name,
+          email: existing.email,
+          login: existing.login,
+          position: existing.position ?? null,
+          department: existing.department ?? null
+        },
+        newValues: { ...updatePayload, ad_login: adLogin, ad_email: adEmailRaw || null, matched_by: resolution.matchedBy }
       });
 
-      return trx('users').where({ id: existing.id }).first();
+      return { user: await trx('users').where({ id: existing.id }).first() };
     });
 
-    return localUser;
+    if (outcome.ambiguous) {
+      await AuditService.log({
+        actorUserId: localUser?.id ?? null,
+        action: 'falha_login_ad',
+        entity: 'users',
+        result: 'ERROR',
+        ipAddress: ip,
+        userAgent,
+        oldValues: {
+          attemptedLogin: loginInput,
+          code: 'AD_ACCOUNT_AMBIGUOUS',
+          reason: 'Login e e-mail do AD apontam para cadastros diferentes.',
+          adLogin,
+          adEmail: adEmailRaw || null,
+          candidateUserIds: outcome.ambiguous
+        }
+      });
+      throw new AppError(AuthService.AD_ACCOUNT_AMBIGUOUS_MESSAGE, { code: 'AD_ACCOUNT_AMBIGUOUS', status: 409 });
+    }
+
+    return outcome.user;
+  }
+
+  /** O login AD foi recusado porque há dois cadastros possíveis para a conta do AD. */
+  public static isAdAccountAmbiguous(err: unknown): err is AppError {
+    return err instanceof AppError && err.code === 'AD_ACCOUNT_AMBIGUOUS';
   }
 
   private static async loginLocalUser(localUser: any, password: string, ip?: string, userAgent?: string) {
@@ -389,7 +469,104 @@ export class AuthService {
       throw new Error('Credenciais inválidas.');
     }
 
+    // Senha provisória (definida pelo administrador): não abre sessão até a pessoa
+    // definir a própria senha em POST /auth/login/change-password.
+    // Sem a coluna (migração pendente) o valor vem ausente = não exigida.
+    if (isFlagSet(localUser.must_change_password)) {
+      await AuditService.log({
+        actorUserId: localUser.id,
+        targetUserId: localUser.id,
+        action: 'login_troca_senha_obrigatoria',
+        entity: 'users',
+        recordId: localUser.id,
+        result: 'SUCCESS',
+        ipAddress: ip,
+        userAgent,
+        newValues: { reason: 'Senha provisória: troca exigida antes de entrar.' }
+      });
+      throw new AuthFlowError('PASSWORD_CHANGE_REQUIRED', AuthService.PASSWORD_CHANGE_REQUIRED_MESSAGE);
+    }
+
     return this.issueSession(localUser, ip, userAgent);
+  }
+
+  public static readonly PASSWORD_CHANGE_REQUIRED_MESSAGE =
+    'Antes de entrar, defina uma nova senha. A senha atual é provisória.';
+
+  /** O login foi recusado porque a conta precisa trocar a senha provisória. */
+  public static isPasswordChangeRequired(err: unknown): boolean {
+    return err instanceof AuthFlowError && err.code === 'PASSWORD_CHANGE_REQUIRED';
+  }
+
+  /**
+   * Troca voluntária (PUT /auth/me/password). Revoga todas as sessões da conta e devolve
+   * um par novo de tokens para quem trocou: as outras sessões abertas são encerradas.
+   */
+  public static async changeOwnPassword(
+    userId: number,
+    input: PasswordChangeInput,
+    ip?: string,
+    userAgent?: string
+  ): Promise<{ accessToken: string; refreshToken: string; expiresIn: number; revokedSessions: number }> {
+    const user = await db('users').where({ id: userId, deleted_at: null }).first();
+    if (!user) {
+      throw new AppError('Usuário não encontrado.', { code: 'USER_NOT_FOUND', status: 404 });
+    }
+
+    const { revokedSessions } = await PasswordChangeService.changePassword(user, input, {
+      origin: 'voluntaria',
+      ip,
+      userAgent
+    });
+
+    const tokens = await this.issueTokens(user, ip, userAgent);
+    return { ...tokens, revokedSessions };
+  }
+
+  /**
+   * Troca obrigatória do primeiro acesso (POST /auth/login/change-password): confere login e
+   * senha provisória como o login, grava a nova senha e já devolve a sessão (mesmo formato
+   * do /auth/login). Só vale para conta local ativa marcada com must_change_password.
+   */
+  public static async completeRequiredPasswordChange(
+    loginInput: unknown,
+    input: PasswordChangeInput,
+    ip?: string,
+    userAgent?: string
+  ) {
+    const loginValue = typeof loginInput === 'string' ? loginInput.trim() : '';
+    if (!loginValue) {
+      throw new AppError('Informe o login.', {
+        code: 'VALIDATION_ERROR',
+        status: 400,
+        details: [{ field: 'login', message: 'Informe o login.' }]
+      });
+    }
+
+    const normalizedInput = this.normalizeLoginInput(loginValue);
+    const user = await this.findLocalUserByLoginInput(normalizedInput || loginValue);
+    if (!user) {
+      throw new AppError('Credenciais inválidas.', { code: 'INVALID_CREDENTIALS', status: 400 });
+    }
+
+    if (user.status !== 'ATIVO') {
+      throw new AppError(`Acesso negado. Usuário com status: ${user.status}`, { code: 'USER_INACTIVE', status: 403 });
+    }
+
+    if (user.auth_type === 'local' && !isFlagSet(user.must_change_password)) {
+      // Confere a senha antes de dizer que a troca não é exigida (não revela o estado da conta).
+      const valid = await bcrypt.compare(String(input.currentPassword ?? ''), user.password_hash || '');
+      if (!valid) {
+        throw new AppError('Credenciais inválidas.', { code: 'INVALID_CREDENTIALS', status: 400 });
+      }
+      throw new AppError('Esta conta não precisa trocar a senha agora. Entre com a sua senha.', {
+        code: 'PASSWORD_CHANGE_NOT_REQUIRED',
+        status: 409
+      });
+    }
+
+    await PasswordChangeService.changePassword(user, input, { origin: 'primeiro_acesso', ip, userAgent });
+    return this.issueSession({ ...user, must_change_password: false }, ip, userAgent);
   }
 
   public static async login(loginInput: string, password: string, ip?: string, userAgent?: string) {
@@ -449,7 +626,8 @@ export class AuthService {
         throw err;
       }
 
-      const syncedUser = await this.upsertAdUser(adResult.user, localUser.login || loginInput, ip, userAgent);
+      // Sincroniza a conta que fez o login (e não uma nova achada só pelo login do AD).
+      const syncedUser = await this.upsertAdUser(adResult.user, localUser, loginInput, ip, userAgent);
       if (!syncedUser) {
         throw new Error('Falha ao sincronizar usuário autenticado com o cadastro local.');
       }

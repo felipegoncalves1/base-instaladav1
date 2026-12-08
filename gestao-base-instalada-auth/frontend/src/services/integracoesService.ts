@@ -28,7 +28,6 @@ export interface EscopoItem {
   cliente_id: number | null;
   projeto_id: number | null;
   contrato_id: number | null;
-  localidade_id: number | null;
   modelo_ativo_id: number | null;
   fabricante_id: number | null;
   tipo_ativo_id: number | null;
@@ -47,9 +46,11 @@ export interface EscopoItem {
   nome_projeto?: string;
   codigo_projeto?: string;
   numero_contrato?: string;
-  localidade_nome?: string;
-  cidade?: string;
-  estado?: string;
+  /** A loja (Cliente) do item (bloco B08 — AJ-API-01, no lugar da Localidade): Código de Terceiros, Nome Fantasia, cidade e UF. */
+  loja_codigo_terceiros?: string | null;
+  loja_nome_fantasia?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
   modelo_nome?: string;
   modelo_part_number?: string;
   fabricante_nome?: string;
@@ -63,6 +64,9 @@ export interface ListImportsParams {
   page?: number;
   pageSize?: number;
   flow_type?: string;
+  /** Busca única (contém): ID externo, sistema de origem, ID de correlação e descrição. */
+  search?: string;
+  /** Filtros antigos de texto (o servidor ainda aceita; a tela usa a busca única). */
   source_system?: string;
   external_id?: string;
   status?: string;
@@ -77,7 +81,6 @@ export interface ListEscopoItensParams {
   cliente_id?: number;
   projeto_id?: number;
   contrato_id?: number;
-  localidade_id?: number;
   modelo_ativo_id?: number;
   status?: string;
   search?: string;
@@ -98,4 +101,8 @@ export const integracoesService = {
 
   listEscopoItens: (params: ListEscopoItensParams = {}) =>
     api.get('/v1/integracoes/escopo-contratado/itens', { params: buildParams(params as any) }),
+
+  /** Bloco B15 (ABI-16): reparar a importação (os itens com erro) — `integracoes` incluir. */
+  reparar: (id: number) =>
+    api.post(`/v1/integracoes/importacoes/${id}/reparar`),
 };

@@ -1,6 +1,10 @@
-import React, { useCallback, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useMemo, useRef } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
+import { useUnsavedChangesGuard, type DiscardTexts } from '../hooks/useUnsavedChangesGuard';
+import { AppDialogContext, focusInitialElement, isEscapeFromNestedPopup, isEventFromToaster } from './ui/DialogParts';
+import { cn } from '../lib/utils';
 
 type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 
@@ -22,8 +26,22 @@ export interface AppModalProps {
   footer?: React.ReactNode;
   closeOnOverlay?: boolean;
   closeOnEsc?: boolean;
+  /** Há alterações não salvas: fechar (Esc, fundo, X, DialogCancelButton) pede confirmação (UX-014). */
+  isDirty?: boolean;
+  /** Desliga a confirmação (false) ou personaliza os textos. Padrão: confirma quando isDirty. */
+  confirmOnClose?: boolean | DiscardTexts;
+  /** Elemento que recebe o foco ao abrir (padrão: primeiro campo do corpo). */
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /** Esconde o botão X (ex.: escolha obrigatória). */
+  hideCloseButton?: boolean;
+  bodyClassName?: string;
 }
 
+/**
+ * Modal centralizado para confirmações com conteúdo e ações curtas (Radix
+ * Dialog): foco preso, foco inicial, Esc, devolução do foco e proteção de
+ * alterações não salvas. Para criar/editar entidades, prefira AppDrawer.
+ */
 export const AppModal: React.FC<AppModalProps> = ({
   open,
   onClose,
@@ -34,79 +52,90 @@ export const AppModal: React.FC<AppModalProps> = ({
   footer,
   closeOnOverlay = true,
   closeOnEsc = true,
+  isDirty = false,
+  confirmOnClose = true,
+  initialFocusRef,
+  hideCloseButton = false,
+  bodyClassName,
 }) => {
-  const handleEsc = useCallback((e: KeyboardEvent) => {
-    if (e.key === 'Escape' && closeOnEsc) onClose();
-  }, [closeOnEsc, onClose]);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const guard = useUnsavedChangesGuard(open && isDirty && confirmOnClose !== false, {
+    texts: typeof confirmOnClose === 'object' ? confirmOnClose : undefined,
+  });
 
-  useEffect(() => {
-    if (!open) return;
-    document.addEventListener('keydown', handleEsc);
-    // Lock scroll on both html and body for reliable cross-browser scroll prevention
-    const prev = document.body.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', handleEsc);
-      document.documentElement.style.overflow = '';
-      document.body.style.overflow = prev;
-    };
-  }, [open, handleEsc]);
+  useBodyScrollLock(open);
 
-  if (!open) return null;
+  const { confirmDiscard } = guard;
+  const requestClose = useCallback(() => {
+    confirmDiscard(onClose);
+  }, [confirmDiscard, onClose]);
 
-  const modal = (
-    <div
-      className="fixed inset-0 z-[1000] overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="app-modal-title"
-    >
-      {/* Full-screen overlay */}
-      <div
-        className="fixed inset-0 bg-black/30 backdrop-blur-[2px]"
-        style={{ minHeight: '100dvh' }}
-        aria-hidden="true"
-        onClick={closeOnOverlay ? onClose : undefined}
-      />
+  const ctx = useMemo(() => ({ requestClose }), [requestClose]);
 
-      {/* Centering wrapper — keeps modal from touching the top */}
-      <div className="flex min-h-full items-center justify-center p-4 py-10">
-        <div
-          className={`relative w-full ${SIZES[size]} bg-white rounded-xl shadow-[0_24px_80px_rgba(0,0,0,0.18)] flex flex-col max-h-[calc(100dvh-5rem)] animate-modal-in`}
-          onClick={e => e.stopPropagation()}
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) requestClose(); }}>
+      <Dialog.Portal>
+        {/* O overlay é o contêiner rolável; clicar fora do painel fecha (se permitido). */}
+        <Dialog.Overlay
+          className="fixed inset-0 z-[1000] overflow-y-auto bg-slate-950/30 backdrop-blur-[2px]"
+          style={{ minHeight: '100dvh' }}
         >
-          {/* Header */}
-          <div className="flex items-start justify-between px-6 py-4 border-b border-slate-100 flex-shrink-0">
-            <div className="min-w-0 mr-4">
-              <h2 id="app-modal-title" className="text-base font-semibold text-slate-800 leading-snug">{title}</h2>
-              {description && <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{description}</p>}
-            </div>
-            <button
-              type="button"
-              aria-label="Fechar"
-              onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition flex-shrink-0"
+          <div className="flex min-h-full items-center justify-center p-4 py-10">
+            <Dialog.Content
+              ref={contentRef}
+              aria-modal="true"
+              {...(description ? {} : { 'aria-describedby': undefined })}
+              onOpenAutoFocus={(e) => {
+                e.preventDefault();
+                focusInitialElement(bodyRef.current, contentRef.current, initialFocusRef?.current);
+              }}
+              onEscapeKeyDown={(e) => { if (!closeOnEsc || isEscapeFromNestedPopup(e)) e.preventDefault(); }}
+              onPointerDownOutside={(e) => { if (!closeOnOverlay || isEventFromToaster(e)) e.preventDefault(); }}
+              onInteractOutside={(e) => { if (!closeOnOverlay || isEventFromToaster(e)) e.preventDefault(); }}
+              className={cn(
+                'relative flex max-h-[calc(100dvh-5rem)] w-full flex-col rounded-xl bg-white shadow-[0_24px_80px_rgba(15,23,42,0.18)] animate-modal-in focus:outline-none',
+                SIZES[size],
+              )}
             >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+              <AppDialogContext.Provider value={ctx}>
+                {/* Header */}
+                <div className="flex flex-shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-6 py-4">
+                  <div className="min-w-0">
+                    <Dialog.Title className="text-lg font-semibold leading-snug text-slate-900">{title}</Dialog.Title>
+                    {description && (
+                      <Dialog.Description className="mt-0.5 text-sm leading-relaxed text-slate-600">{description}</Dialog.Description>
+                    )}
+                  </div>
+                  {!hideCloseButton && (
+                    <button
+                      type="button"
+                      aria-label="Fechar janela"
+                      onClick={requestClose}
+                      className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                    >
+                      <X className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
 
-          {/* Body — internal scroll */}
-          <div className="flex-1 overflow-y-auto px-6 py-5 min-h-0">
-            {children}
-          </div>
+                {/* Body — rolagem interna */}
+                <div ref={bodyRef} className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', bodyClassName)}>
+                  {children}
+                </div>
 
-          {/* Footer */}
-          {footer && (
-            <div className="flex items-center justify-end gap-2.5 px-6 py-4 border-t border-slate-100 bg-slate-50/60 rounded-b-xl flex-shrink-0">
-              {footer}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+                {/* Footer */}
+                {footer && (
+                  <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2.5 rounded-b-xl border-t border-slate-200 bg-slate-50 px-6 py-4">
+                    {footer}
+                  </div>
+                )}
+              </AppDialogContext.Provider>
+            </Dialog.Content>
+          </div>
+        </Dialog.Overlay>
+      </Dialog.Portal>
+      {guard.dialog}
+    </Dialog.Root>
   );
-
-  return createPortal(modal, document.body);
 };

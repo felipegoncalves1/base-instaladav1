@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { cn } from '../../lib/utils';
 
 interface PaginationProps {
   page: number;
@@ -12,6 +13,10 @@ interface PaginationProps {
   showGoTo?: boolean;
   compact?: boolean;
   className?: string;
+  /** Nome dos itens na contagem (padrão: item/itens). Ex.: { singular: 'filial', plural: 'filiais' }. */
+  itemLabel?: { singular: string; plural: string };
+  /** Nome acessível da navegação (padrão: "Paginação"). */
+  'aria-label'?: string;
 }
 
 function getPages(current: number, total: number): (number | '...')[] {
@@ -26,6 +31,7 @@ function getPages(current: number, total: number): (number | '...')[] {
   return pages;
 }
 
+/** Paginação acessível: <nav>, página atual com aria-current e rótulos nos campos. */
 export const Pagination: React.FC<PaginationProps> = ({
   page,
   totalPages,
@@ -37,8 +43,11 @@ export const Pagination: React.FC<PaginationProps> = ({
   showGoTo = false,
   compact = false,
   className = '',
+  itemLabel = { singular: 'item', plural: 'itens' },
+  'aria-label': ariaLabel = 'Paginação',
 }) => {
   const [goToValue, setGoToValue] = useState('');
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   if (totalPages <= 1 && total <= (pageSize ?? 10)) return null;
 
@@ -49,9 +58,9 @@ export const Pagination: React.FC<PaginationProps> = ({
   const btnBase =
     'inline-flex items-center justify-center h-8 min-w-[2rem] px-1.5 text-xs font-medium rounded-md border transition select-none';
   const btnIdle =
-    'border-border text-slate-600 bg-white hover:bg-slate-50 hover:border-slate-300 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:border-border';
-  const btnActive = 'border-primary bg-primary text-white shadow-sm hover:bg-primary/90';
-  const btnDots = 'border-transparent bg-transparent text-slate-400 cursor-default hover:bg-transparent hover:border-transparent min-w-0 px-0.5';
+    'border-slate-300 text-slate-700 bg-white hover:bg-slate-50 hover:border-slate-400 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white';
+  const btnActive = 'border-primary bg-primary text-white shadow-sm hover:bg-primary-hover';
+  const btnDots = 'border-transparent bg-transparent text-slate-500 cursor-default min-w-0 px-0.5';
 
   const handleGoTo = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter') return;
@@ -59,88 +68,74 @@ export const Pagination: React.FC<PaginationProps> = ({
     if (!isNaN(n) && n >= 1 && n <= totalPages) { onPageChange(n); setGoToValue(''); }
   };
 
+  const pageButtons = pages.map((p, i) =>
+    p === '...' ? (
+      <span key={`d${i}`} aria-hidden="true" className={cn(btnBase, btnDots)}>…</span>
+    ) : (
+      <button
+        key={p}
+        type="button"
+        onClick={() => onPageChange(p as number)}
+        aria-label={`Página ${p}`}
+        aria-current={p === page ? 'page' : undefined}
+        className={cn(btnBase, p === page ? btnActive : btnIdle)}
+      >
+        {p}
+      </button>
+    ),
+  );
+
+  const navButton = (target: number, disabled: boolean, label: string, icon: React.ReactNode) => (
+    <button
+      type="button"
+      onClick={() => onPageChange(target)}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className={cn(btnBase, btnIdle)}
+    >
+      {icon}
+    </button>
+  );
+
   if (compact) {
     return (
-      <div className={`flex items-center justify-between gap-1 ${className}`}>
-        <button type="button" onClick={() => onPageChange(1)} disabled={page === 1}
-          className={`${btnBase} ${btnIdle}`} title="Primeira página">
-          <ChevronsLeft className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" onClick={() => onPageChange(page - 1)} disabled={page === 1}
-          className={`${btnBase} ${btnIdle}`} title="Página anterior">
-          <ChevronLeft className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="flex items-center gap-0.5 overflow-hidden">
-          {pages.map((p, i) =>
-            p === '...' ? (
-              <span key={`d${i}`} className={`${btnBase} ${btnDots}`}>…</span>
-            ) : (
-              <button key={p} type="button" onClick={() => onPageChange(p as number)}
-                className={`${btnBase} ${p === page ? btnActive : btnIdle}`}>
-                {p}
-              </button>
-            )
-          )}
-        </div>
-
-        <button type="button" onClick={() => onPageChange(page + 1)} disabled={page === totalPages}
-          className={`${btnBase} ${btnIdle}`} title="Próxima página">
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" onClick={() => onPageChange(totalPages)} disabled={page === totalPages}
-          className={`${btnBase} ${btnIdle}`} title="Última página">
-          <ChevronsRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+      <nav aria-label={ariaLabel} className={cn('flex items-center justify-between gap-1', className)}>
+        {navButton(1, page === 1, 'Primeira página', <ChevronsLeft className="h-3.5 w-3.5" aria-hidden="true" />)}
+        {navButton(page - 1, page === 1, 'Página anterior', <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />)}
+        <div className="flex items-center gap-0.5 overflow-hidden">{pageButtons}</div>
+        {navButton(page + 1, page === totalPages, 'Próxima página', <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />)}
+        {navButton(totalPages, page === totalPages, 'Última página', <ChevronsRight className="h-3.5 w-3.5" aria-hidden="true" />)}
+      </nav>
     );
   }
 
   return (
-    <div className={`flex items-center flex-wrap gap-x-4 gap-y-2 ${className}`}>
+    <nav aria-label={ariaLabel} className={cn('flex flex-wrap items-center gap-x-4 gap-y-2', className)}>
       {/* Range info */}
       {pageSize && total > 0 && (
-        <span className="text-xs text-slate-500 flex-shrink-0">
-          {rangeStart}–{rangeEnd} de {total} {total === 1 ? 'item' : 'itens'}
+        <span data-testid="pagination-info" className="flex-shrink-0 text-xs text-slate-600">
+          {rangeStart}–{rangeEnd} de {total} {total === 1 ? itemLabel.singular : itemLabel.plural}
         </span>
       )}
 
       {/* Controls */}
       <div className="flex items-center gap-1">
-        <button type="button" onClick={() => onPageChange(1)} disabled={page === 1}
-          className={`${btnBase} ${btnIdle}`} title="Primeira página">
-          <ChevronsLeft className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" onClick={() => onPageChange(page - 1)} disabled={page === 1}
-          className={`${btnBase} ${btnIdle}`} title="Anterior">
-          <ChevronLeft className="w-3.5 h-3.5" />
-        </button>
-
-        {pages.map((p, i) =>
-          p === '...' ? (
-            <span key={`d${i}`} className={`${btnBase} ${btnDots}`}>…</span>
-          ) : (
-            <button key={p} type="button" onClick={() => onPageChange(p as number)}
-              className={`${btnBase} ${p === page ? btnActive : btnIdle}`}>
-              {p}
-            </button>
-          )
-        )}
-
-        <button type="button" onClick={() => onPageChange(page + 1)} disabled={page === totalPages}
-          className={`${btnBase} ${btnIdle}`} title="Próxima">
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" onClick={() => onPageChange(totalPages)} disabled={page === totalPages}
-          className={`${btnBase} ${btnIdle}`} title="Última página">
-          <ChevronsRight className="w-3.5 h-3.5" />
-        </button>
+        {navButton(1, page === 1, 'Primeira página', <ChevronsLeft className="h-3.5 w-3.5" aria-hidden="true" />)}
+        {navButton(page - 1, page === 1, 'Anterior', <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />)}
+        {pageButtons}
+        {navButton(page + 1, page === totalPages, 'Próxima', <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />)}
+        {navButton(totalPages, page === totalPages, 'Última página', <ChevronsRight className="h-3.5 w-3.5" aria-hidden="true" />)}
       </div>
 
       {/* Page-size selector */}
       {onPageSizeChange && (
-        <select value={pageSize} onChange={e => onPageSizeChange(Number(e.target.value))}
-          className="h-8 pl-2 pr-6 text-xs border border-border rounded-md bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-primary/30 focus:border-primary/60 cursor-pointer">
+        <select
+          value={pageSize}
+          onChange={e => onPageSizeChange(Number(e.target.value))}
+          aria-label="Itens por página"
+          className="h-8 cursor-pointer rounded-md border border-slate-300 bg-white pl-2 pr-6 text-xs text-slate-700"
+        >
           {pageSizeOptions.map(s => (
             <option key={s} value={s}>{s} / página</option>
           ))}
@@ -149,19 +144,19 @@ export const Pagination: React.FC<PaginationProps> = ({
 
       {/* Go-to page */}
       {showGoTo && (
-        <div className="flex items-center gap-1.5 text-xs text-slate-500">
-          <span>Vá até</span>
+        <div className="flex items-center gap-1.5 text-xs text-slate-600">
+          <label htmlFor={`ir-para-${uid}`}>Ir para a página</label>
           <input
+            id={`ir-para-${uid}`}
             type="number" min={1} max={totalPages}
             value={goToValue}
             onChange={e => setGoToValue(e.target.value)}
             onKeyDown={handleGoTo}
             placeholder="—"
-            className="w-14 h-8 px-2 text-center text-xs border border-border rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-primary/30 focus:border-primary/60"
+            className="h-8 w-14 rounded-md border border-slate-300 bg-white px-2 text-center text-xs"
           />
-          <span>Página</span>
         </div>
       )}
-    </div>
+    </nav>
   );
 };

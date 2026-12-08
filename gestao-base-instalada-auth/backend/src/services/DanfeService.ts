@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import PDFDocument from 'pdfkit';
+import { formatCnpj as formatCnpjValue, isCnpjFormat } from '../utils/cnpj';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -81,8 +82,8 @@ function formatDate(iso: string | null): string | null {
 
 function formatCnpj(v: string | null): string | null {
   if (!v) return null;
+  if (isCnpjFormat(v)) return formatCnpjValue(v); // numérico ou alfanumérico
   const d = v.replace(/\D/g, '');
-  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
   if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
   return v;
 }
@@ -127,6 +128,14 @@ function normalizeDet(det: any): any[] {
 export class DanfeService {
 
   static parseNfeXml(xmlString: string): NfeParsedData {
+    if (typeof xmlString !== 'string') {
+      throw Object.assign(new Error('XML inválido ou mal-formado.'), { status: 400 });
+    }
+    // NF-e não usa DTD. Com <!DOCTYPE> o parser expandia entidades internas
+    // (risco de "billion laughs", que trava o servidor): recusado.
+    if (/<!DOCTYPE/i.test(xmlString)) {
+      throw Object.assign(new Error('XML inválido ou mal-formado.'), { status: 400 });
+    }
     const parser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: '@_',
@@ -449,7 +458,7 @@ export class DanfeService {
       y += 10;
 
       const totW = Math.floor(cw / 6);
-      const totRem = cw - totW * 5;
+      const totRem = cw - totW * 5; // largura da última coluna (o resto da linha)
       const tCols = [
         { label: 'BC ICMS', val: d.totais.base_calculo_icms },
         { label: 'VL. ICMS', val: d.totais.valor_icms },
@@ -460,7 +469,8 @@ export class DanfeService {
       ];
       cx = ml;
       for (let i = 0; i < tCols.length; i++) {
-        const tw = i === tCols.length - 1 ? totRem + totW : totW;
+        // Era totRem + totW: a última coluna terminava em x≈667, fora da folha A4 (595).
+        const tw = i === tCols.length - 1 ? totRem : totW;
         field(tCols[i].label, tCols[i].val, cx, y, tw, SECTION, { align: 'right', bold: i === tCols.length - 1 });
         cx += tw;
       }

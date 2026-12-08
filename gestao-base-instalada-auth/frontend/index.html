@@ -8,12 +8,39 @@
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Gestão de Base Instalada — Central de controle de ativos, ciclos, contratos e clientes da operação." />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#1a3829" />
+
+    <!-- Aparência antes da 1ª pintura (sem piscar em branco no tema escuro):
+         lê a dica deste navegador (chave bi.aparencia, mantida por
+         src/theme/appearance.ts). A conta continua sendo a fonte da verdade. -->
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage.getItem('bi.aparencia');
+          var hint = raw ? JSON.parse(raw) : null;
+          var root = document.documentElement;
+          var theme = hint && hint.theme;
+          var dark = theme === 'dark' || (theme === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          root.setAttribute('data-theme', dark ? 'dark' : 'light');
+          root.style.colorScheme = dark ? 'dark' : 'light';
+          if (hint && /^(grafite|azul|petroleo)$/.test(hint.menuColor)) root.setAttribute('data-menu-color', hint.menuColor);
+        } catch (e) { /* sem armazenamento: tema claro */ }
+      })();
+    </script>
 
     <!-- Open Graph -->
     <meta property="og:title" content="Gestão Base Instalada" />
     <meta property="og:description" content="Central de controle de ativos, ciclos, contratos e clientes." />
     <meta property="og:type" content="website" />
+
+    <!-- Fontes (UX-027): conexão antecipada e carregamento em paralelo ao CSS.
+         Inter para a interface; Unbounded só para o logo (D-10). -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Unbounded:wght@300&display=swap"
+    />
 
     <title>Gestão Base Instalada</title>
   </head>

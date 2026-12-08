@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { EventosDominio } from '../pages/EventosDominio';
 
@@ -80,9 +80,33 @@ describe('EventosDominio — listagem', () => {
     });
   });
 
-  it('mostra aggregate_type', async () => {
+  it('mostra a entidade com rótulo em pt-BR', async () => {
     renderPage();
-    await waitFor(() => expect(screen.getByText('ciclo')).toBeInTheDocument());
+    const tabela = await screen.findByRole('table');
+    await waitFor(() => expect(within(tabela).getByText('Ciclo')).toBeInTheDocument());
+    expect(within(tabela).getByText('#100')).toBeInTheDocument();
+    expect(within(tabela).getAllByText('Aplicação web').length).toBe(2);
+  });
+
+  it('status do evento aparece com rótulo, sem código cru', async () => {
+    renderPage();
+    const tabela = await screen.findByRole('table');
+    await waitFor(() => expect(within(tabela).getByText('Registrado')).toBeInTheDocument());
+    expect(within(tabela).getByText('Processado')).toBeInTheDocument();
+    expect(within(tabela).queryByText('RECORDED')).not.toBeInTheDocument();
+  });
+
+  it('ação da linha tem nome acessível com o evento (UX-011)', async () => {
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Ver evento ciclo.criado (#1)' })).toBeInTheDocument();
+  });
+
+  it('erro de carregamento oferece "Tentar novamente"', async () => {
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('falha')).mockResolvedValue(MOCK_EVENTS as any);
+    renderPage();
+    expect(await screen.findByText('Não foi possível carregar os eventos.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    await waitFor(() => expect(screen.getByText('ciclo.criado')).toBeInTheDocument());
   });
 
   it('mostra estado vazio quando não há eventos', async () => {
@@ -96,13 +120,26 @@ describe('EventosDominio — filtros', () => {
   it('mostra campo de busca por tipo', async () => {
     renderPage();
     await waitFor(() => screen.getByText('ciclo.criado'));
-    expect(screen.getByPlaceholderText(/Tipo de evento/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Tipo de evento')).toBeInTheDocument();
   });
 
   it('mostra select de status', async () => {
     renderPage();
     await waitFor(() => screen.getByText('ciclo.criado'));
     expect(screen.getByText('Todos os status')).toBeInTheDocument();
+    expect(screen.getByLabelText('Status')).toBeInTheDocument();
+  });
+
+  it('filtro sem resultado oferece "Limpar filtros"', async () => {
+    renderPage();
+    await waitFor(() => screen.getByText('ciclo.criado'));
+    vi.mocked(api.get).mockResolvedValue({ data: { data: { data: [], total: 0, page: 1, pageSize: 20 } } } as any);
+    fireEvent.change(screen.getByLabelText('Entidade'), { target: { value: 'contrato' } });
+    expect(await screen.findByText('Nenhum evento encontrado para os filtros aplicados.')).toBeInTheDocument();
+    expect(vi.mocked(api.get)).toHaveBeenLastCalledWith('/v1/domain-events', expect.objectContaining({
+      params: expect.objectContaining({ aggregateType: 'contrato' }),
+    }));
+    expect(screen.getAllByRole('button', { name: 'Limpar filtros' }).length).toBeGreaterThan(0);
   });
 });
 
@@ -148,7 +185,7 @@ describe('EventosDominio — segurança operacional', () => {
 
     await waitFor(() => expect(screen.getByText('req_support_1')).toBeInTheDocument());
     expect(screen.getByText('corr_support_1')).toBeInTheDocument();
-    const payloadBlock = screen.getByText('Payload').nextElementSibling;
+    const payloadBlock = screen.getByText('Conteúdo do evento (payload)').nextElementSibling;
     expect(payloadBlock?.textContent).toContain('***MASKED***');
     expect(screen.queryByText(/Bearer abc123/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/tok-123/i)).not.toBeInTheDocument();

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Núcleo HTTP comum às aplicações Techub (ASP.NET Core), empacotável como NuGet interno. -->
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Techub.Core.Api</PackageId>
+    <Description>Envelope de resposta { success, message, data, metadata } e de erro { success, error: { code, message, details }, message, metadata }, tratamento de erros, correlação x-request-id/x-correlation-id, cabeçalhos de segurança, guarda de Content-Type, JSON snake_case com datas ISO UTC, autorização por permissão ([RequirePermission], repetível) planilhas .xlsx com ClosedXML (exportação com download no padrão Content-Disposition do Node e leitura para importação), PDF de uma página sem dependência (fontes padrão Helvetica) e armazenamento local de arquivos.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Techub.Core.Application\Techub.Core.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Planilhas .xlsx: implementações do ISpreadsheetWriter e do ISpreadsheetReader do Core.Application (ClosedXML, MIT) -->
+    <PackageReference Include="ClosedXML" />
+  </ItemGroup>
+
+</Project>

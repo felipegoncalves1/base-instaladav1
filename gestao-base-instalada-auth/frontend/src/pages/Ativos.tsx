@@ -1,24 +1,53 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Search, Check, BookOpen } from 'lucide-react';
-import { Pagination } from '../components/ui/Pagination';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Archive, BookOpen, Building2, Pencil, Plus, Undo2 } from 'lucide-react';
+import { z } from 'zod';
 import { useAuth } from '../context/AuthContext';
-import { Toast } from '../components/ui/Toast';
 import { AppDrawer } from '../components/AppDrawer';
-import { ConfirmDialog as AppConfirmDialog } from '../components/ConfirmDialog';
-import type { ToastType } from '../components/ui/Toast';
-import { ativosService } from '../services/ativosService';
-import type { Ativo, CreateAtivoPayload, UpdateAtivoPayload } from '../services/ativosService';
-import { fabricantesService, tecnologiasService, tiposAtivoService, modelosAtivoService } from '../services/cadastrosService';
-import type { SimpleItem, ModeloAtivo } from '../services/cadastrosService';
-import { SkeletonTable } from '../components/ui/SkeletonTable';
+import { AppModal } from '../components/AppModal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FavoritePageButton } from '../components/FavoritePageButton';
 import { SearchableSelect } from '../components/SearchableSelect';
 import type { SearchableSelectOption } from '../components/SearchableSelect';
+import {
+  Button,
+  DataTable,
+  DialogCancelButton,
+  EmptyState,
+  ErrorState,
+  Field,
+  FilterBar,
+  Form,
+  FormErrorSummary,
+  FormField,
+  FormRootError,
+  IconButton,
+  Input,
+  PageHeader,
+  Pagination,
+  Select,
+  StatusBadge,
+  Textarea,
+  notify,
+  useZodForm,
+  type DataTableColumn,
+  applyApiErrors,
+} from '../components/ui';
+import { ativosService } from '../services/ativosService';
+import { ATIVO_STATUSES, NUMERO_SERIE_MAX, normalizarNumeroSerie } from '../utils/ativos';
+import type { Ativo, CreateAtivoPayload, UpdateAtivoPayload } from '../services/ativosService';
+import { fabricantesService, tecnologiasService, tiposAtivoService, modelosAtivoService } from '../services/cadastrosService';
+import type { SimpleItem, ModeloAtivo } from '../services/cadastrosService';
+import { statusOptions } from '../utils/enumLabels';
+import { pluralize } from '../utils/format';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { useRestorableState, useUpdateEffect } from '../hooks/useRestorableState';
+import { ExportButton } from '../components/ExportButton';
+import { ImportarAtivosButton } from '../components/ImportarAtivos';
+import { offerReloadOnConflict, useRecordVersion } from '../hooks/useRecordVersion';
+import { toApiError } from '../services/apiError';
 
-// ─── types ────────────────────────────────────────────────────────────────────
-
-type ToastVariant = ToastType['type'];
+// ─── permissões ───────────────────────────────────────────────────────────────
 
 function useModulePermission(moduleName: string) {
   const { permissions } = useAuth();
@@ -31,15 +60,38 @@ function useModulePermission(moduleName: string) {
   };
 }
 
-interface FormState {
-  descricao: string;
-  codigo_terceiros: string;
-  numero_serie: string;
-  numero_serie_logico: string;
-  patrimonio: string;
-  modelo_id: string;
-  status: string;
-}
+// ─── formulário ───────────────────────────────────────────────────────────────
+
+// Bloco B10 (ABI-12): só Ativo e Baixado.
+const STATUSES = [...ATIVO_STATUSES];
+const STATUS_OPTIONS = statusOptions('ativo', STATUSES);
+const NUMERO_SERIE_MAXIMO = `Número de série permite no máximo ${NUMERO_SERIE_MAX} caracteres.`;
+const BAIXADO_SO_PELA_REVERSAO = 'O Ativo Baixado só volta a Ativo pela operação Reverter baixa.';
+const FORM_ID = 'form-ativo';
+const EMPTY = '—';
+
+const ativoSchema = z.object({
+  descricao: z.string().trim().min(1, 'Descrição é obrigatória.'),
+  modelo_id: z.string().min(1, 'Modelo é obrigatório.'),
+  codigo_terceiros: z.string(),
+  // ABI-12: até 100 caracteres na forma gravada (sem espaços nas pontas, em maiúsculas e com espaços simples).
+  numero_serie: z.string().refine(v => normalizarNumeroSerie(v).length <= NUMERO_SERIE_MAX, NUMERO_SERIE_MAXIMO),
+  numero_serie_logico: z.string(),
+  patrimonio: z.string(),
+  status: z.string(),
+});
+
+type AtivoFormValues = z.input<typeof ativoSchema>;
+
+const emptyValues: AtivoFormValues = {
+  descricao: '',
+  modelo_id: '',
+  codigo_terceiros: '',
+  numero_serie: '',
+  numero_serie_logico: '',
+  patrimonio: '',
+  status: 'ATIVO',
+};
 
 interface DerivedModelInfo {
   fabricante_nome: string;
@@ -49,33 +101,38 @@ interface DerivedModelInfo {
   tipo_ativo_nome: string;
   tipo_ativo_codigo_terceiros: string | null;
   part_number: string | null;
-  codigo_terceiros: string | null;
+  codigo_produto: string | null;
 }
 
-const emptyForm: FormState = {
-  descricao: '',
-  codigo_terceiros: '',
-  numero_serie: '',
-  numero_serie_logico: '',
-  patrimonio: '',
-  modelo_id: '',
-  status: 'ATIVO',
-};
+function resolveModeloDerived(modelos: ModeloAtivo[], modeloId: string): DerivedModelInfo | null {
+  if (!modeloId) return null;
+  const m = modelos.find(x => String(x.id) === modeloId);
+  if (!m) return null;
+  return {
+    fabricante_nome: m.fabricante_nome ?? '',
+    fabricante_codigo_terceiros: m.fabricante_codigo_terceiros ?? null,
+    tecnologia_nome: m.tecnologia_nome ?? null,
+    tecnologia_codigo_terceiros: m.tecnologia_codigo_terceiros ?? null,
+    tipo_ativo_nome: m.tipo_ativo_nome ?? '',
+    tipo_ativo_codigo_terceiros: m.tipo_ativo_codigo_terceiros ?? null,
+    part_number: m.part_number ?? null,
+    codigo_produto: m.codigo_produto ?? null,
+  };
+}
 
-const emptyDerived: DerivedModelInfo = {
-  fabricante_nome: '',
-  fabricante_codigo_terceiros: null,
-  tecnologia_nome: null,
-  tecnologia_codigo_terceiros: null,
-  tipo_ativo_nome: '',
-  tipo_ativo_codigo_terceiros: null,
-  part_number: null,
-  codigo_terceiros: null,
-};
+function apiErrorMessage(err: unknown): string | undefined {
+  const message = (err as { response?: { data?: { error?: unknown } } })?.response?.data?.error;
+  return typeof message === 'string' && message ? message : undefined;
+}
 
-const STATUSES = ['ATIVO', 'BAIXADO', 'INATIVO', 'EM_MANUTENCAO', 'DESCARTADO'];
+/** Selo neutro para códigos (part number, código de terceiros). */
+const CodeChip: React.FC<{ children: React.ReactNode; title?: string }> = ({ children, title }) => (
+  <span title={title} className="inline-block rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700">
+    {children}
+  </span>
+);
 
-// ─── main component ───────────────────────────────────────────────────────────
+// ─── tela ─────────────────────────────────────────────────────────────────────
 
 export const Ativos: React.FC = () => {
   const { activeBU } = useAuth();
@@ -85,15 +142,16 @@ export const Ativos: React.FC = () => {
 
   const [items, setItems] = useState<Ativo[]>([]);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRestorableState('ativos', 'page', 1);
   const pageSize = 10;
 
-  const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterFabricante, setFilterFabricante] = useState('');
-  const [filterTecnologia, setFilterTecnologia] = useState('');
-  const [filterTipo, setFilterTipo] = useState('');
-  const [filterModelo, setFilterModelo] = useState('');
+  const [search, setSearch] = useRestorableState('ativos', 'search', '');
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const [filterStatus, setFilterStatus] = useRestorableState('ativos', 'filterStatus', '');
+  const [filterFabricante, setFilterFabricante] = useRestorableState('ativos', 'filterFabricante', '');
+  const [filterTecnologia, setFilterTecnologia] = useRestorableState('ativos', 'filterTecnologia', '');
+  const [filterTipo, setFilterTipo] = useRestorableState('ativos', 'filterTipo', '');
+  const [filterModelo, setFilterModelo] = useRestorableState('ativos', 'filterModelo', '');
 
   const [fabricantes, setFabricantes] = useState<SimpleItem[]>([]);
   const [tecnologias, setTecnologias] = useState<SimpleItem[]>([]);
@@ -102,27 +160,21 @@ export const Ativos: React.FC = () => {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestRef = useRef(0);
 
-  const [modalOpen, setModalOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [form, setForm] = useState<FormState>(emptyForm);
-  const [derived, setDerived] = useState<DerivedModelInfo>(emptyDerived);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  // Modelo gravado no ativo em edição: se estiver Inativo (fora das opções), aparece com "(inativo)" (bloco B05, CAT-02).
+  const [modeloGravado, setModeloGravado] = useState<{ id: number; nome: string; partNumber: string | null } | null>(null);
+  const recordVersion = useRecordVersion();
+  const [confirmTarget, setConfirmTarget] = useState<Ativo | null>(null);
+  // Bloco B10 (ABI-12): a situação gravada do ativo em edição (Baixado = só leitura) e o ativo da reversão da baixa.
+  const [statusGravado, setStatusGravado] = useState<string | null>(null);
+  const [reversaoTarget, setReversaoTarget] = useState<Ativo | null>(null);
+  const permReversao = useModulePermission('ativos_reversao_baixa');
 
-  const [confirmId, setConfirmId] = useState<number | null>(null);
-  const [confirmName, setConfirmName] = useState('');
-
-  const [toasts, setToasts] = useState<ToastType[]>([]);
-
-  const addToast = useCallback((type: ToastVariant, message: string) => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setToasts(prev => [...prev, { id, type, message }]);
-  }, []);
-
-  const removeToast = useCallback((id: string) => {
-    setToasts(prev => prev.filter(t => t.id !== id));
-  }, []);
+  const form = useZodForm(ativoSchema, { defaultValues: emptyValues });
+  const { isDirty, isSubmitting } = form.formState;
 
   const buId = activeBU?.business_unit_id;
 
@@ -140,528 +192,607 @@ export const Ativos: React.FC = () => {
       setTiposAtivo((taRes.data?.data?.data as SimpleItem[]) ?? []);
       setModelos((modRes.data?.data?.data as ModeloAtivo[]) ?? []);
     } catch {
-      // silently ignore — combos are optional
+      // combos são opcionais: a lista continua funcionando sem eles
     }
   }, [buId]);
 
   const loadAtivos = useCallback(async () => {
     if (!buId) return;
+    // Só a resposta da última consulta é exibida (UX-031).
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await ativosService.list({
         page,
         pageSize,
-        search: search || undefined,
+        search: debouncedSearch || undefined,
         status: filterStatus || undefined,
         fabricante_id: filterFabricante ? Number(filterFabricante) : undefined,
         tecnologia_id: filterTecnologia ? Number(filterTecnologia) : undefined,
         tipo_ativo_id: filterTipo ? Number(filterTipo) : undefined,
         modelo_id: filterModelo ? Number(filterModelo) : undefined
       });
+      if (requestId !== requestRef.current) return;
       const result = res.data?.data;
       setItems(result?.data ?? []);
       setTotal(result?.total ?? 0);
-    } catch {
-      setError('Erro ao carregar ativos.');
+    } catch (err) {
+      if (requestId !== requestRef.current) return;
+      setError(apiErrorMessage(err) ?? 'Verifique sua conexão e tente novamente.');
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }, [buId, page, search, filterStatus, filterFabricante, filterTecnologia, filterTipo, filterModelo]);
+  }, [buId, page, debouncedSearch, filterStatus, filterFabricante, filterTecnologia, filterTipo, filterModelo]);
 
   useEffect(() => { loadCombos(); }, [loadCombos]);
-  useEffect(() => { setPage(1); }, [buId, search, filterStatus, filterFabricante, filterTecnologia, filterTipo, filterModelo]);
+  useUpdateEffect(() => { setPage(1); }, [buId, debouncedSearch, filterStatus, filterFabricante, filterTecnologia, filterTipo, filterModelo]);
   useEffect(() => { loadAtivos(); }, [loadAtivos]);
 
-  useEffect(() => {
-    if (searchParams.get('action') === 'new' && perm.canCreate) openCreate();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // "Mais filtros": Fabricante, Tecnologia, Tipo de ativo e Modelo (a busca e o Status ficam à vista).
+  const moreCount = [filterFabricante, filterTecnologia, filterTipo, filterModelo].filter(Boolean).length;
+  const hasFilters = !!(search.trim() || filterStatus || moreCount > 0);
 
-  function resolveModeloDerived(modeloId: string): DerivedModelInfo {
-    if (!modeloId) return emptyDerived;
-    const m = modelos.find(x => String(x.id) === modeloId);
-    if (!m) return emptyDerived;
-    return {
-      fabricante_nome: m.fabricante_nome ?? '',
-      fabricante_codigo_terceiros: m.fabricante_codigo_terceiros ?? null,
-      tecnologia_nome: m.tecnologia_nome ?? null,
-      tecnologia_codigo_terceiros: m.tecnologia_codigo_terceiros ?? null,
-      tipo_ativo_nome: m.tipo_ativo_nome ?? '',
-      tipo_ativo_codigo_terceiros: m.tipo_ativo_codigo_terceiros ?? null,
-      part_number: m.part_number ?? null,
-      codigo_terceiros: m.codigo_terceiros ?? null,
-    };
-  }
+  const clearFilters = () => {
+    setSearch('');
+    setFilterStatus('');
+    setFilterFabricante('');
+    setFilterTecnologia('');
+    setFilterTipo('');
+    setFilterModelo('');
+  };
+
+  // ─── drawer ────────────────────────────────────────────────────────────────
 
   const openCreate = () => {
     setEditingId(null);
-    setForm(emptyForm);
-    setDerived(emptyDerived);
-    setFormError(null);
-    setModalOpen(true);
+    form.reset(emptyValues);
+    setDrawerOpen(true);
   };
+
+  // Atalho das Ações Rápidas (?action=new) abre o formulário de criação.
+  useEffect(() => {
+    if (searchParams.get('action') === 'new' && perm.canCreate) openCreate();
+  }, []);  
 
   const openEdit = (item: Ativo) => {
     setEditingId(item.id);
-    const newForm: FormState = {
-      descricao: item.descricao,
+    setStatusGravado(item.status);
+    setModeloGravado(item.modelo_id ? { id: item.modelo_id, nome: item.modelo_nome ?? `#${item.modelo_id}`, partNumber: item.modelo_part_number ?? null } : null);
+    recordVersion.clear();
+    Promise.resolve().then(() => ativosService.getById(item.id)).then(res => recordVersion.remember(res?.data?.data)).catch(() => undefined);
+    form.reset({
+      descricao: item.descricao ?? '',
       codigo_terceiros: item.codigo_terceiros ?? '',
       numero_serie: item.numero_serie ?? '',
       numero_serie_logico: item.numero_serie_logico ?? '',
       patrimonio: item.patrimonio ?? '',
-      modelo_id: String(item.modelo_id ?? ''),
+      modelo_id: item.modelo_id ? String(item.modelo_id) : '',
       status: item.status,
-    };
-    setForm(newForm);
-    setDerived(resolveModeloDerived(String(item.modelo_id ?? '')));
-    setFormError(null);
-    setModalOpen(true);
+    });
+    setDrawerOpen(true);
   };
 
-  const closeModal = () => {
-    setModalOpen(false);
+  const closeDrawer = () => {
+    setDrawerOpen(false);
     setEditingId(null);
-    setForm(emptyForm);
-    setDerived(emptyDerived);
-    setFormError(null);
+    setStatusGravado(null);
   };
 
-  const handleModeloChange = (v: string) => {
-    setForm(f => ({ ...f, modelo_id: v }));
-    setDerived(resolveModeloDerived(v));
-  };
-
-  const handleSave = async () => {
-    if (!form.descricao.trim()) { setFormError('Descrição é obrigatória.'); return; }
-    if (!form.modelo_id) { setFormError('Modelo é obrigatório.'); return; }
-
-    setSaving(true);
-    setFormError(null);
+  const onSubmit = async (values: z.output<typeof ativoSchema>) => {
+    const base = {
+      descricao: values.descricao.trim(),
+      modelo_id: Number(values.modelo_id),
+      codigo_terceiros: values.codigo_terceiros.trim() || undefined,
+      numero_serie: values.numero_serie.trim() || undefined,
+      numero_serie_logico: values.numero_serie_logico.trim() || undefined,
+      patrimonio: values.patrimonio.trim() || undefined,
+    };
     try {
       if (editingId) {
-        const payload: UpdateAtivoPayload = {
-          descricao: form.descricao.trim(),
-          modelo_id: Number(form.modelo_id),
-          codigo_terceiros: form.codigo_terceiros.trim() || undefined,
-          numero_serie: form.numero_serie.trim() || undefined,
-          numero_serie_logico: form.numero_serie_logico.trim() || undefined,
-          patrimonio: form.patrimonio.trim() || undefined,
-          status: form.status,
-        };
-        await ativosService.update(editingId, payload);
-        addToast('success', 'Ativo atualizado com sucesso.');
+        const payload: UpdateAtivoPayload = { ...base, status: values.status };
+        await ativosService.update(editingId, { ...payload, ...recordVersion.payload() } as typeof payload);
+        notify.success('Ativo atualizado com sucesso.');
       } else {
-        const payload: CreateAtivoPayload = {
-          descricao: form.descricao.trim(),
-          modelo_id: Number(form.modelo_id),
-          codigo_terceiros: form.codigo_terceiros.trim() || undefined,
-          numero_serie: form.numero_serie.trim() || undefined,
-          numero_serie_logico: form.numero_serie_logico.trim() || undefined,
-          patrimonio: form.patrimonio.trim() || undefined,
-        };
+        const payload: CreateAtivoPayload = base;
         await ativosService.create(payload);
-        addToast('success', 'Ativo criado com sucesso.');
+        notify.success('Ativo criado com sucesso.');
       }
-      closeModal();
+      closeDrawer();
       loadAtivos();
-    } catch (err: any) {
-      setFormError(err?.response?.data?.error || 'Erro ao salvar ativo.');
-    } finally {
-      setSaving(false);
+    } catch (err) {
+      const apiError = applyApiErrors(form, err, 'Não foi possível salvar o ativo.');
+      if (editingId) {
+        const id = editingId;
+        offerReloadOnConflict(apiError, () => void ativosService.getById(id).then(res => openEdit(res.data?.data as Ativo)));
+      }
     }
   };
 
-  const handleDelete = (item: Ativo) => {
-    setConfirmId(item.id);
-    setConfirmName(item.descricao);
-  };
+  // ─── baixa (ABI-12: só a situação passa a Baixado; o ativo continua na lista) ─────
 
-  const confirmDelete = async () => {
-    if (!confirmId) return;
+  const confirmExclusion = async () => {
+    if (!confirmTarget) return;
     try {
-      await ativosService.delete(confirmId);
-      addToast('success', 'Ativo baixado com sucesso.');
+      await ativosService.delete(confirmTarget.id);
+      notify.success('Ativo baixado.');
       loadAtivos();
-    } catch (err: any) {
-      addToast('error', err?.response?.data?.error || 'Erro ao inativar ativo.');
+    } catch (err) {
+      // A recusa traz os ciclos não encerrados na mensagem ("O Ativo {série} tem o ciclo {código} não encerrado.").
+      notify.error(apiErrorMessage(err) ?? toApiError(err, 'Não foi possível baixar o ativo.').message);
     } finally {
-      setConfirmId(null);
-      setConfirmName('');
+      setConfirmTarget(null);
     }
   };
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  // ─── render ────────────────────────────────────────────────────────────────
 
   if (!buId) {
     return (
-      <div className="rounded-2xl border border-dashed border-border bg-secondary/50 px-6 py-10 text-center">
-        <p className="text-sm font-semibold text-foreground">Nenhuma Business Unit ativa</p>
-        <p className="mt-2 text-sm text-muted-foreground">Selecione uma BU no menu superior para acessar o módulo de Ativos.</p>
-      </div>
+      <EmptyState
+        icon={<Building2 className="h-6 w-6" />}
+        title="Nenhuma empresa ativa"
+        description="Selecione a empresa em “Trocar empresa ou Projeto” para acessar o módulo de Ativos."
+        className="rounded-xl border border-dashed border-slate-300 bg-white"
+      />
     );
   }
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const dossiePath = (a: Ativo) => `/ativos/${a.id}/dossie`;
+
+  // Mesma condição para o cabeçalho e as células da coluna "Ações" (UX-034).
+  const showActions = perm.canRead || perm.canUpdate || perm.canDelete || permReversao.canUpdate;
+
+  const columns: DataTableColumn<Ativo>[] = [
+    {
+      id: 'descricao',
+      header: 'Descrição',
+      cell: a => perm.canRead ? (
+        <Link
+          to={dossiePath(a)}
+          title={a.descricao}
+          onClick={e => e.stopPropagation()}
+          className="block max-w-[20rem] truncate font-medium text-slate-900 underline-offset-2 hover:text-primary hover:underline"
+        >
+          {a.descricao}
+        </Link>
+      ) : (
+        <span className="block max-w-[20rem] truncate font-medium text-slate-900" title={a.descricao}>{a.descricao}</span>
+      ),
+    },
+    {
+      id: 'fabricante',
+      header: 'Fabricante',
+      cell: a => <span className="text-slate-700">{a.fabricante_nome || EMPTY}</span>,
+    },
+    {
+      id: 'modelo',
+      header: 'Modelo',
+      cell: a => (
+        <div className="flex flex-wrap items-center gap-1.5 text-slate-700">
+          <span>{a.modelo_nome || EMPTY}</span>
+          {a.modelo_part_number && <CodeChip title="Part number">{a.modelo_part_number}</CodeChip>}
+        </div>
+      ),
+    },
+    {
+      id: 'numero_serie',
+      header: 'Nº de série',
+      cell: a => (
+        <div className="text-slate-700">
+          <span className="tabular-nums">{a.numero_serie || EMPTY}</span>
+          {a.numero_serie_logico && (
+            <span className="mt-0.5 block text-xs text-slate-600">
+              <abbr title="Número de série lógico" className="no-underline">SNL</abbr>: {a.numero_serie_logico}
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'patrimonio',
+      header: 'Patrimônio',
+      cell: a => <span className="tabular-nums text-slate-700">{a.patrimonio || EMPTY}</span>,
+    },
+    {
+      // AJ-BI-01 (bloco B08): a localização atual mostra a loja (Cliente) do ciclo ATIVO, no lugar da Localidade.
+      id: 'loja',
+      header: 'Loja atual',
+      cell: a => (
+        <span className="block max-w-[12rem] truncate text-slate-700" title={a.loja_atual ?? undefined}>
+          {a.loja_atual || EMPTY}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: a => <StatusBadge domain="ativo" status={a.status} />,
+    },
+  ];
+
+  if (showActions) {
+    columns.push({
+      id: 'acoes',
+      header: 'Ações',
+      actions: true,
+      cell: a => (
+        <>
+          {perm.canRead && (
+            <IconButton
+              label={`Ver dossiê do ativo ${a.descricao}`}
+              icon={<BookOpen />}
+              onClick={() => navigate(dossiePath(a))}
+            />
+          )}
+          {perm.canUpdate && (
+            <IconButton label={`Editar ativo ${a.descricao}`} icon={<Pencil />} onClick={() => openEdit(a)} />
+          )}
+          {perm.canDelete && a.status !== 'BAIXADO' && (
+            <IconButton
+              label={`Baixar ativo ${a.descricao}`}
+              icon={<Archive />}
+              onClick={() => setConfirmTarget(a)}
+              className={perm.canRead || perm.canUpdate ? 'ml-2' : undefined}
+            />
+          )}
+          {permReversao.canUpdate && a.status === 'BAIXADO' && (
+            <IconButton
+              label={`Reverter baixa do ativo ${a.descricao}`}
+              icon={<Undo2 />}
+              onClick={() => setReversaoTarget(a)}
+              className={perm.canRead || perm.canUpdate ? 'ml-2' : undefined}
+            />
+          )}
+        </>
+      ),
+    });
+  }
+
+  // A linha inteira abre o dossiê (UX-045): clique ou Enter. O DataTable ignora o
+  // clique com seleção de texto, modificadores ou em controles da linha; o link da
+  // descrição continua sendo o caminho para abrir em nova aba.
+  const handleRowClick = perm.canRead ? (a: Ativo) => navigate(dossiePath(a)) : undefined;
+
+  const emptyState = (
+    <EmptyState
+      compact
+      title="Nenhum ativo encontrado para os filtros aplicados."
+      action={hasFilters && <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button>}
+    />
+  );
 
   const modeloOptions: SearchableSelectOption[] = modelos.map(m => ({
     value: String(m.id),
     label: `${m.nome}${m.part_number ? ` [${m.part_number}]` : ''}${m.fabricante_nome ? ` (${m.fabricante_nome})` : ''}`,
   }));
+  if (editingId && modeloGravado && !modeloOptions.some(o => o.value === String(modeloGravado.id)))
+    modeloOptions.push({
+      value: String(modeloGravado.id),
+      label: `${modeloGravado.nome}${modeloGravado.partNumber ? ` [${modeloGravado.partNumber}]` : ''} (inativo)`,
+    });
+
+  const derived = resolveModeloDerived(modelos, form.watch('modelo_id'));
 
   return (
     <div className="space-y-6">
-      {/* Toast container */}
-      <div className="fixed top-4 right-4 z-50 space-y-2 min-w-[300px]">
-        {toasts.map(t => (
-          <Toast key={t.id} toast={t} onClose={removeToast} />
-        ))}
-      </div>
-
-      <AppConfirmDialog
-        open={confirmId !== null}
-        title="Confirmar ação"
-        message={`Deseja inativar o ativo "${confirmName}"? Esta ação não pode ser desfeita.`}
-        onConfirm={confirmDelete}
-        onCancel={() => { setConfirmId(null); setConfirmName(''); }}
+      <ConfirmDialog
+        open={confirmTarget !== null}
+        variant="destructive"
+        title="Baixar ativo"
+        confirmLabel="Baixar ativo"
+        message={`O ativo "${confirmTarget?.descricao ?? ''}" passa ao status Baixado e continua na lista.`}
+        description="A baixa é recusada se o ativo tiver ciclo não encerrado. Uma baixa indevida só é desfeita pela operação “Reverter baixa”, com justificativa."
+        onConfirm={confirmExclusion}
+        onCancel={() => setConfirmTarget(null)}
       />
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-800">Ativos</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Gerenciamento de ativos da Business Unit ativa</p>
-          </div>
-          <FavoritePageButton moduleName="ativos" favoriteKey="ativos" label="Ativos" route="/ativos" icon="hard-drive" />
-        </div>
-        {perm.canCreate && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary rounded-lg hover:bg-primary/90 shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Novo
-          </button>
-        )}
-      </div>
+      {reversaoTarget && (
+        <ReverterBaixaModal
+          ativo={reversaoTarget}
+          onClose={() => setReversaoTarget(null)}
+          onDone={() => {
+            setReversaoTarget(null);
+            loadAtivos();
+          }}
+        />
+      )}
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <input
-            type="text"
-            placeholder="Descrição, serial, patrimônio, part number..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
+      <PageHeader
+        title="Ativos"
+        description="Equipamentos cadastrados na empresa ativa (de todos os Projetos, com ou sem Projeto ativo)."
+        meta={<FavoritePageButton moduleName="ativos" favoriteKey="ativos" label="Ativos" route="/ativos" icon="hard-drive" />}
+        actions={perm.canCreate && (
+          <Button leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={openCreate}>
+            Novo ativo
+          </Button>
+        )}
+      />
+
+      {/* Filtros: busca única + Status; o resto em "Mais filtros" (padrão global de filtros). */}
+      <FilterBar
+        restoreKey="ativos"
+        search={{
+          label: 'Buscar ativos',
+          value: search,
+          onChange: setSearch,
+          placeholder: 'Descrição, nº de série, patrimônio, part number, Código de Terceiros, modelo, fabricante...',
+        }}
+        primary={(
+          <Field label="Status">
+            <Select
+              placeholder="Todos os status"
+              options={STATUS_OPTIONS}
+              value={filterStatus}
+              onChange={e => setFilterStatus(e.target.value)}
+            />
+          </Field>
+        )}
+        moreCount={moreCount}
+        hasFilters={hasFilters}
+        onClear={clearFilters}
+      >
+        <Field label="Fabricante">
+          <SearchableSelect
+            options={fabricantes.map(f => ({ value: String(f.id), label: f.nome }))}
+            value={filterFabricante}
+            onChange={setFilterFabricante}
+            placeholder="Todos os fabricantes"
+            emptyLabel="Todos os fabricantes"
           />
-        </div>
+        </Field>
 
-        <select
-          value={filterStatus}
-          onChange={e => setFilterStatus(e.target.value)}
-          className="px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 text-slate-700"
-        >
-          <option value="">Todos os status</option>
-          {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
+        <Field label="Tecnologia">
+          <SearchableSelect
+            options={tecnologias.map(t => ({ value: String(t.id), label: t.nome }))}
+            value={filterTecnologia}
+            onChange={setFilterTecnologia}
+            placeholder="Todas as tecnologias"
+            emptyLabel="Todas as tecnologias"
+          />
+        </Field>
 
-        <SearchableSelect
-          options={fabricantes.map(f => ({ value: String(f.id), label: f.nome }))}
-          value={filterFabricante}
-          onChange={setFilterFabricante}
-          placeholder="Todos os fabricantes"
-          emptyLabel="Todos os fabricantes"
+        <Field label="Tipo de ativo">
+          <SearchableSelect
+            options={tiposAtivo.map(t => ({ value: String(t.id), label: t.nome }))}
+            value={filterTipo}
+            onChange={setFilterTipo}
+            placeholder="Todos os tipos"
+            emptyLabel="Todos os tipos"
+          />
+        </Field>
+
+        <Field label="Modelo">
+          <SearchableSelect
+            options={modelos.map(m => ({ value: String(m.id), label: m.nome }))}
+            value={filterModelo}
+            onChange={setFilterModelo}
+            placeholder="Todos os modelos"
+            emptyLabel="Todos os modelos"
+          />
+        </Field>
+      </FilterBar>
+
+      <p role="status" className="sr-only">
+        {loading ? 'Carregando ativos...' : error ? '' : pluralize(total, 'ativo encontrado', 'ativos encontrados')}
+      </p>
+
+      {error ? (
+        <ErrorState
+          title="Não foi possível carregar ativos."
+          description={error}
+          onRetry={loadAtivos}
+          retrying={loading}
+          className="rounded-xl border border-slate-200 bg-white"
         />
-
-        <SearchableSelect
-          options={tecnologias.map(t => ({ value: String(t.id), label: t.nome }))}
-          value={filterTecnologia}
-          onChange={setFilterTecnologia}
-          placeholder="Todas as tecnologias"
-          emptyLabel="Todas as tecnologias"
+      ) : (
+        <DataTable
+          caption="Lista de ativos"
+          tableKey="ativos"
+          toolbar={(
+            <>
+              {perm.canCreate && perm.canUpdate && <ImportarAtivosButton onDone={() => void loadAtivos()} />}
+              <ExportButton
+                url="/v1/ativos/export"
+                fileName="ativos.xlsx"
+                params={{ search: debouncedSearch || undefined, status: filterStatus || undefined, fabricante_id: filterFabricante || undefined, tecnologia_id: filterTecnologia || undefined, tipo_ativo_id: filterTipo || undefined, modelo_id: filterModelo || undefined }}
+              />
+            </>
+          )}
+          data={items}
+          columns={columns}
+          getRowId={a => String(a.id)}
+          loading={loading && items.length === 0}
+          busy={loading && items.length > 0}
+          emptyState={emptyState}
+          onRowClick={handleRowClick}
         />
+      )}
 
-        <SearchableSelect
-          options={tiposAtivo.map(t => ({ value: String(t.id), label: t.nome }))}
-          value={filterTipo}
-          onChange={setFilterTipo}
-          placeholder="Todos os tipos"
-          emptyLabel="Todos os tipos"
-        />
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        showGoTo
+        itemLabel={{ singular: 'ativo', plural: 'ativos' }}
+        aria-label="Paginação de ativos"
+      />
 
-        <SearchableSelect
-          options={modelos.map(m => ({ value: String(m.id), label: m.nome }))}
-          value={filterModelo}
-          onChange={setFilterModelo}
-          placeholder="Todos os modelos"
-          emptyLabel="Todos os modelos"
-        />
-      </div>
-
-      {/* Table */}
-      <div className="rounded-xl border border-border bg-white overflow-hidden shadow-sm">
-        {loading ? (
-          <SkeletonTable rows={6} columns={5} className="border-0 rounded-none shadow-none" />
-        ) : error ? (
-          <div className="p-8 text-center text-sm text-red-500">{error}</div>
-        ) : items.length === 0 ? (
-          <div className="p-8 text-center text-sm text-muted-foreground">Nenhum ativo encontrado para os filtros aplicados.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-border bg-slate-50">
-                <tr>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Descrição</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Fabricante</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Modelo</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">N° Série</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Patrimônio</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Localidade Atual</th>
-                  <th className="text-left px-4 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Status</th>
-                  {(perm.canUpdate || perm.canDelete) && (
-                    <th className="text-right px-4 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Ações</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {items.map(item => (
-                  <tr key={item.id} className="hover:bg-slate-50/80 transition">
-                    <td className="px-4 py-3 font-medium text-foreground">{item.descricao}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{item.fabricante_nome ?? '-'}</td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      <span>{item.modelo_nome ?? '-'}</span>
-                      {item.modelo_part_number && (
-                        <span className="ml-1.5 font-mono text-[10px] bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded">
-                          {item.modelo_part_number}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      <span>{item.numero_serie ?? '-'}</span>
-                      {item.numero_serie_logico && (
-                        <span className="block text-[11px] text-slate-400 leading-tight mt-0.5" title="N° Série Lógico">SNL: {item.numero_serie_logico}</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{item.patrimonio ?? '-'}</td>
-                    <td className="px-4 py-3 text-muted-foreground max-w-[140px] truncate" title={item.localidade_atual_nome ?? undefined}>{item.localidade_atual_nome ?? '-'}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex px-2 py-0.5 text-[11px] font-semibold rounded-full ${
-                        item.status === 'ATIVO' ? 'bg-green-100 text-green-700' :
-                        item.status === 'BAIXADO' || item.status === 'DESCARTADO' ? 'bg-red-100 text-red-700' :
-                        item.status === 'INATIVO' ? 'bg-slate-100 text-slate-600' :
-                        'bg-amber-100 text-amber-700'
-                      }`}>
-                        {item.status}
-                      </span>
-                    </td>
-                    {(perm.canRead || perm.canUpdate || perm.canDelete) && (
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-end gap-1">
-                          {perm.canRead && (
-                            <button
-                              type="button"
-                              title="Ver dossiê"
-                              onClick={() => navigate(`/ativos/${item.id}/dossie`)}
-                              className="p-1.5 text-muted-foreground hover:text-green-700 hover:bg-green-50 rounded-md transition"
-                            >
-                              <BookOpen className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {perm.canUpdate && (
-                            <button
-                              type="button"
-                              title="Editar"
-                              onClick={() => openEdit(item)}
-                              className="p-1.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-md transition"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {perm.canDelete && (
-                            <button
-                              type="button"
-                              title="Inativar"
-                              onClick={() => handleDelete(item)}
-                              className="p-1.5 text-muted-foreground hover:text-red-500 hover:bg-red-50 rounded-md transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Pagination */}
-      <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} showGoTo className="mt-2" />
-
-      {/* Drawer form */}
       <AppDrawer
-        open={modalOpen}
-        onClose={closeModal}
-        title={editingId ? 'Editar Ativo' : 'Novo Ativo'}
-        description="Preencha os dados do ativo"
+        open={drawerOpen}
+        onClose={closeDrawer}
+        title={editingId ? 'Editar ativo' : 'Novo ativo'}
+        description="Preencha os dados do ativo."
         size="lg"
+        isDirty={isDirty}
         footer={
           <>
-            <button type="button" onClick={closeModal}
-              className="px-4 py-2 text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition">
-              Cancelar
-            </button>
-            <button type="button" onClick={handleSave} disabled={saving}
-              className="flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary rounded-lg hover:bg-primary/90 shadow-sm transition disabled:opacity-60">
-              <Check className="w-3.5 h-3.5" />
-              {saving ? 'Salvando...' : 'Salvar'}
-            </button>
+            <DialogCancelButton />
+            <Button type="submit" form={FORM_ID} loading={isSubmitting} loadingText="Salvando...">
+              Salvar
+            </Button>
           </>
         }
       >
-        <div className="space-y-5">
-          {formError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-              {formError}
-            </div>
-          )}
+        <Form form={form} onSubmit={onSubmit} id={FORM_ID} className="space-y-5">
+          <FormErrorSummary />
+          <FormRootError />
 
-          {/* Descrição */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Descrição *</label>
-            <input
-              type="text"
-              value={form.descricao}
-              onChange={e => setForm(f => ({ ...f, descricao: e.target.value }))}
-              placeholder="Descrição do ativo"
-              className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-            />
-          </div>
+          <FormField name="descricao" label="Descrição" required>
+            {f => <Input {...f} placeholder="Descrição do ativo" />}
+          </FormField>
 
-          {/* Modelo — primary field */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Modelo *</label>
-            <SearchableSelect
-              options={modeloOptions}
-              value={form.modelo_id}
-              onChange={handleModeloChange}
-              placeholder="Selecione o modelo"
-              emptyLabel="Nenhum modelo disponível"
-            />
-            <p className="text-[11px] text-slate-400 mt-1">
-              Fabricante, tipo e tecnologia são derivados do modelo selecionado.
-            </p>
-          </div>
+          <FormField
+            name="modelo_id"
+            label="Modelo"
+            required
+            description="Fabricante, tipo e tecnologia são derivados do modelo selecionado."
+          >
+            {f => (
+              <SearchableSelect
+                portal
+                ref={f.ref}
+                name={f.name}
+                value={f.value}
+                onChange={f.onChange}
+                onBlur={f.onBlur}
+                options={modeloOptions}
+                placeholder="Selecione o modelo"
+                clearable={false}
+                noResultsText="Nenhum modelo disponível"
+              />
+            )}
+          </FormField>
 
-          {/* Derived model info — read only */}
-          {form.modelo_id && (
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 space-y-2">
-              <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-2">Dados do Modelo</p>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+          {derived && (
+            <section aria-labelledby="dados-modelo-titulo" className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+              <h3 id="dados-modelo-titulo" className="mb-2 text-xs font-semibold text-slate-700">Dados do modelo</h3>
+              <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-sm sm:grid-cols-2">
                 <div>
-                  <span className="text-slate-400 block">Fabricante</span>
-                  <span className="font-medium text-slate-700">{derived.fabricante_nome || '—'}</span>
-                  {derived.fabricante_codigo_terceiros && (
-                    <span className="ml-1.5 font-mono text-[10px] bg-slate-200 text-slate-600 px-1 rounded">{derived.fabricante_codigo_terceiros}</span>
-                  )}
+                  <dt className="text-xs text-slate-600">Fabricante</dt>
+                  <dd className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                    {derived.fabricante_nome || EMPTY}
+                    {derived.fabricante_codigo_terceiros && <CodeChip title="Código de terceiros">{derived.fabricante_codigo_terceiros}</CodeChip>}
+                  </dd>
                 </div>
                 <div>
-                  <span className="text-slate-400 block">Tipo de Ativo</span>
-                  <span className="font-medium text-slate-700">{derived.tipo_ativo_nome || '—'}</span>
-                  {derived.tipo_ativo_codigo_terceiros && (
-                    <span className="ml-1.5 font-mono text-[10px] bg-slate-200 text-slate-600 px-1 rounded">{derived.tipo_ativo_codigo_terceiros}</span>
-                  )}
+                  <dt className="text-xs text-slate-600">Tipo de ativo</dt>
+                  <dd className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                    {derived.tipo_ativo_nome || EMPTY}
+                    {derived.tipo_ativo_codigo_terceiros && <CodeChip title="Código de terceiros">{derived.tipo_ativo_codigo_terceiros}</CodeChip>}
+                  </dd>
                 </div>
                 <div>
-                  <span className="text-slate-400 block">Tecnologia</span>
-                  <span className="font-medium text-slate-700">{derived.tecnologia_nome || '—'}</span>
-                  {derived.tecnologia_codigo_terceiros && (
-                    <span className="ml-1.5 font-mono text-[10px] bg-slate-200 text-slate-600 px-1 rounded">{derived.tecnologia_codigo_terceiros}</span>
-                  )}
+                  <dt className="text-xs text-slate-600">Tecnologia</dt>
+                  <dd className="flex flex-wrap items-center gap-1.5 font-medium text-slate-800">
+                    {derived.tecnologia_nome || EMPTY}
+                    {derived.tecnologia_codigo_terceiros && <CodeChip title="Código de terceiros">{derived.tecnologia_codigo_terceiros}</CodeChip>}
+                  </dd>
                 </div>
                 {derived.part_number && (
                   <div>
-                    <span className="text-slate-400 block">Part Number</span>
-                    <span className="font-mono font-medium text-blue-700">{derived.part_number}</span>
+                    <dt className="text-xs text-slate-600">Part number</dt>
+                    <dd className="font-mono font-medium text-slate-800">{derived.part_number}</dd>
                   </div>
                 )}
-                {derived.codigo_terceiros && (
+                {derived.codigo_produto && (
                   <div>
-                    <span className="text-slate-400 block">Código de Terceiros (Modelo)</span>
-                    <span className="font-mono font-medium text-slate-700">{derived.codigo_terceiros}</span>
+                    <dt className="text-xs text-slate-600">Código do Produto</dt>
+                    <dd className="font-mono font-medium text-slate-800">{derived.codigo_produto}</dd>
                   </div>
                 )}
-              </div>
-            </div>
+              </dl>
+            </section>
           )}
 
-          {/* Número de Série + N° de Série Lógico */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Número de Série</label>
-              <input
-                type="text"
-                value={form.numero_serie}
-                onChange={e => setForm(f => ({ ...f, numero_serie: e.target.value }))}
-                placeholder="N° de série (opcional)"
-                className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">N° de Série Lógico</label>
-              <input
-                type="text"
-                value={form.numero_serie_logico}
-                onChange={e => setForm(f => ({ ...f, numero_serie_logico: e.target.value }))}
-                placeholder="SN lógico (opcional)"
-                className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField name="numero_serie" label="Número de série" optional description="Até 100 caracteres; gravado em maiúsculas, sem espaços extras.">
+              {f => <Input {...f} />}
+            </FormField>
+            <FormField name="numero_serie_logico" label="Nº de série lógico" optional>
+              {f => <Input {...f} />}
+            </FormField>
           </div>
 
-          {/* Patrimônio */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Patrimônio</label>
-            <input
-              type="text"
-              value={form.patrimonio}
-              onChange={e => setForm(f => ({ ...f, patrimonio: e.target.value }))}
-              placeholder="Patrimônio (opcional)"
-              className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400"
-            />
-          </div>
+          <FormField name="patrimonio" label="Patrimônio" optional>
+            {f => <Input {...f} />}
+          </FormField>
 
-          {/* Código de Terceiros (do ativo — editável) */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Código de Terceiros</label>
-            <input
-              type="text"
-              value={form.codigo_terceiros}
-              onChange={e => setForm(f => ({ ...f, codigo_terceiros: e.target.value }))}
-              placeholder="Código em sistema externo (opcional)"
-              className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60 placeholder:text-slate-400 font-mono"
-            />
-          </div>
+          <FormField name="codigo_terceiros" label="Código de terceiros" optional>
+            {f => <Input {...f} placeholder="Código em sistema externo" className="font-mono" />}
+          </FormField>
 
-          {/* Status — only on edit */}
           {editingId && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5 tracking-wide">Status</label>
-              <select
-                value={form.status}
-                onChange={e => setForm(f => ({ ...f, status: e.target.value }))}
-                className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary/60"
-              >
-                {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </div>
+            <FormField
+              name="status"
+              label="Status"
+              description={statusGravado === 'BAIXADO' ? BAIXADO_SO_PELA_REVERSAO : 'A baixa é recusada se o ativo tiver ciclo não encerrado.'}
+            >
+              {f => (
+                <Select
+                  {...f}
+                  options={statusGravado && !STATUSES.includes(statusGravado as typeof STATUSES[number])
+                    ? [...STATUS_OPTIONS, { value: statusGravado, label: statusGravado }]
+                    : STATUS_OPTIONS}
+                  disabled={statusGravado === 'BAIXADO'}
+                />
+              )}
+            </FormField>
           )}
-        </div>
+        </Form>
       </AppDrawer>
     </div>
+  );
+};
+
+// ─── Reverter baixa (ABI-12: operação administrativa, com justificativa) ─────────
+
+const reversaoSchema = z.object({
+  justificativa: z.string().trim().min(1, 'Informe a justificativa.').max(1000, 'A justificativa permite no máximo 1000 caracteres.'),
+});
+
+export const ReverterBaixaModal: React.FC<{ ativo: Ativo; onClose: () => void; onDone: () => void }> = ({ ativo, onClose, onDone }) => {
+  const form = useZodForm(reversaoSchema, { defaultValues: { justificativa: '' } });
+
+  const onSubmit = async (values: z.output<typeof reversaoSchema>) => {
+    try {
+      await ativosService.reverterBaixa(ativo.id, values.justificativa.trim());
+      notify.success('Baixa do ativo revertida.');
+      onDone();
+    } catch (err) {
+      applyApiErrors(form, err, 'Não foi possível reverter a baixa do ativo.');
+    }
+  };
+
+  return (
+    <AppModal
+      open
+      onClose={onClose}
+      title="Reverter baixa"
+      description={`${ativo.descricao}${ativo.numero_serie ? ` — SN: ${ativo.numero_serie}` : ''}`}
+      isDirty={form.formState.isDirty}
+      footer={
+        <>
+          <DialogCancelButton />
+          <Button type="submit" form="form-reverter-baixa" loading={form.formState.isSubmitting} loadingText="Salvando...">
+            Reverter baixa
+          </Button>
+        </>
+      }
+    >
+      <Form form={form} onSubmit={onSubmit} id="form-reverter-baixa" className="flex flex-col gap-4">
+        <FormRootError />
+        <p className="text-sm text-slate-700">
+          Use só para corrigir uma baixa indevida: o ativo volta a Ativo. É recusada se o ativo tiver ciclo não encerrado ou se o número de série
+          já pertencer a outro ativo da empresa. A justificativa fica na auditoria.
+        </p>
+        <FormField name="justificativa" label="Justificativa" required>
+          {f => <Textarea {...f} rows={3} maxLength={1000} placeholder="Por que a baixa foi indevida" />}
+        </FormField>
+      </Form>
+    </AppModal>
   );
 };

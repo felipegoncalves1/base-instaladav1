@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { BaseInstalada } from '../pages/BaseInstalada';
 
@@ -102,13 +102,22 @@ function renderPage() {
   return render(<MemoryRouter><BaseInstalada /></MemoryRouter>);
 }
 
-// Select the ativo card so the right-panel "Novo Ciclo" button becomes available
+// Seleciona o ativo para liberar as ações do ciclo no painel direito
 async function renderAndSelectAtivo() {
   renderPage();
   await waitFor(() => expect(screen.getByText('Switch Cisco 2960')).toBeInTheDocument());
   const card = screen.getByText('Switch Cisco 2960').closest('button')!;
   fireEvent.click(card);
-  await waitFor(() => expect(screen.getByRole('button', { name: /novo ciclo/i })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('group', { name: 'Ações do ciclo' })).toBeInTheDocument());
+}
+
+// "Novo ciclo deste ativo" fica no menu "Mais ações" quando há ciclo aberto
+async function openNovoCiclo() {
+  await renderAndSelectAtivo();
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Mais ações' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: /novo ciclo deste ativo/i }));
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Novo ciclo' })).toBeInTheDocument());
+  return screen.getByRole('dialog');
 }
 
 // ─── Setup ────────────────────────────────────────────────────────────────────
@@ -127,41 +136,38 @@ beforeEach(() => {
 // ─── Seção Dados Fiscais no formulário ────────────────────────────────────────
 
 describe('BaseInstalada — Dados Fiscais na criação de ciclo', () => {
-  it('exibe seção NF de Envio ao Cliente no formulário ao criar ciclo', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
-    await waitFor(() => {
-      expect(screen.getByText('NF de Envio ao Cliente')).toBeInTheDocument();
-    });
+  it('exibe seção NF de envio ao cliente, recolhida no cadastro (UX-020)', async () => {
+    const dialog = await openNovoCiclo();
+    const secao = within(dialog).getByRole('button', { name: /^NF de envio ao cliente/ });
+    expect(secao).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(secao);
+    expect(secao).toHaveAttribute('aria-expanded', 'true');
+    expect(within(dialog).getByLabelText('Número da NF')).toBeVisible();
   });
 
   it('exibe campo Número da NF no formulário', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+    await openNovoCiclo();
     await waitFor(() => {
       expect(screen.getByText('Número da NF')).toBeInTheDocument();
     });
   });
 
   it('exibe campo XML da NF de Envio no formulário', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+    await openNovoCiclo();
     await waitFor(() => {
       expect(screen.getByText(/XML da NF de Envio/i)).toBeInTheDocument();
     });
   });
 
   it('exibe mensagem informativa sobre anexos em novo ciclo', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+    await openNovoCiclo();
     await waitFor(() => {
       expect(screen.getByText(/após criar o ciclo/i)).toBeInTheDocument();
     });
   });
 
   it('textarea XML tem placeholder com instrução de cole o XML', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+    await openNovoCiclo();
     await waitFor(() => {
       const xmlArea = screen.getByPlaceholderText(/cole aqui o xml da nf-e/i);
       expect(xmlArea).toBeInTheDocument();
@@ -169,8 +175,7 @@ describe('BaseInstalada — Dados Fiscais na criação de ciclo', () => {
   });
 
   it('textarea XML usa fonte mono para exibir o XML', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+    await openNovoCiclo();
     await waitFor(() => {
       const xmlArea = screen.getByPlaceholderText(/cole aqui o xml da nf-e/i);
       expect(xmlArea.className).toContain('font-mono');
@@ -181,19 +186,32 @@ describe('BaseInstalada — Dados Fiscais na criação de ciclo', () => {
 // ─── Filial de Saída como SearchableSelect ────────────────────────────────────
 
 describe('BaseInstalada — Filial de Saída como SearchableSelect', () => {
-  it('exibe seletor de Filial de Saída no formulário', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+  it('exibe seletor de Filial de saída no formulário', async () => {
+    await openNovoCiclo();
     await waitFor(() => {
-      expect(screen.getByText('Filial de Saída')).toBeInTheDocument();
+      expect(screen.getByText('Filial de saída')).toBeInTheDocument();
     });
   });
 
-  it('placeholder padrão do seletor é "— Nenhuma —"', async () => {
-    await renderAndSelectAtivo();
-    fireEvent.click(screen.getByRole('button', { name: /novo ciclo/i }));
+  it('placeholder padrão do seletor é "Selecione a filial"', async () => {
+    await openNovoCiclo();
     await waitFor(() => {
-      expect(screen.getByText('— Nenhuma —')).toBeInTheDocument();
+      expect(screen.getByText('Selecione a filial')).toBeInTheDocument();
     });
+  });
+});
+
+// ─── Edição: seção fiscal aberta quando há dados ──────────────────────────────
+
+describe('BaseInstalada — Dados Fiscais na edição', () => {
+  it('seção NF de envio já aparece aberta e preenchida em ciclo com NF (UX-020)', async () => {
+    await renderAndSelectAtivo();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar ciclo' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Editar ciclo BI-2026-000001' })).toBeInTheDocument());
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: /^NF de envio ao cliente/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(dialog).getByLabelText('Número da NF')).toHaveValue('NF-2026-001');
+    expect(within(dialog).getByLabelText('Data de emissão')).toHaveValue('2026-01-15');
+    expect(within(dialog).getByRole('button', { name: /^Financeiro/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });

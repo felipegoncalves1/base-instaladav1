@@ -1,6 +1,12 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
+import {
+  isWebhookWorkerEnabled,
+  parseAllowedTargetNetworks,
+  resolveWebhookWorkerSettings,
+  WEBHOOK_ALLOWED_TARGET_NETWORKS,
+} from './webhookSettings';
 
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
@@ -43,6 +49,15 @@ export interface EnvConfig {
     rateLimitEnabled: boolean;
     rateLimitMax: number;
     rateLimitWindowMs: number;
+    /** Limite mais estrito das rotas públicas de autenticação (login, cadastro, senha, check-ad, /approval). */
+    authRateLimitMax: number;
+    authRateLimitWindowMs: number;
+    /**
+     * `trust proxy` do Express (TRUST_PROXY): false (padrão), true, nº de saltos ou lista de
+     * redes ("loopback, 10.0.0.0/8"). Atrás de proxy reverso, sem isto todos os usuários têm o
+     * IP do proxy e dividem o mesmo limite de requisições.
+     */
+    trustProxy: boolean | number | string;
   };
   security: {
     exposePasswordResetToken: boolean;
@@ -59,6 +74,8 @@ export interface EnvConfig {
     password: string;
     fromEmail: string;
     fromName: string;
+    /** Validar o certificado do servidor SMTP (SMTP_TLS_REJECT_UNAUTHORIZED; padrão true). */
+    tlsRejectUnauthorized: boolean;
   };
   ldap: {
     url: string;
@@ -82,6 +99,12 @@ export interface EnvConfig {
     workerEnabled: boolean;
     workerIntervalMs: number;
     workerBatchSize: number;
+    /** Entrega IN_FLIGHT há mais que isso volta para RETRY_SCHEDULED (WEBHOOK_WORKER_IN_FLIGHT_TIMEOUT_MS). */
+    workerInFlightTimeoutMs: number;
+    /** WEBHOOK_ALLOW_PRIVATE_TARGETS: libera loopback/redes privadas/CGNAT como destino (dev/homologação). */
+    allowPrivateTargets: boolean;
+    /** WEBHOOK_ALLOWED_TARGET_NETWORKS: redes internas liberadas (CIDR ou IP). */
+    allowedTargetNetworks: string[];
   };
 }
 
@@ -120,6 +143,9 @@ const envSchema = z.object({
   RATE_LIMIT_ENABLED: z.string().optional().default('true'),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
+  TRUST_PROXY: z.string().optional().default('false'),
   EXPOSE_PASSWORD_RESET_TOKEN: z.string().optional().default('false'),
   EXPOSE_APPROVAL_TOKEN: z.string().optional().default('false'),
   DOMAIN_EVENTS_STRICT_MODE: z.string().optional().default('false'),
@@ -130,6 +156,7 @@ const envSchema = z.object({
   SMTP_PASSWORD: z.string().optional().default(''),
   SMTP_FROM_EMAIL: z.string().optional().default('no-reply@tecnoset.com.br'),
   SMTP_FROM_NAME: z.string().optional().default('Gestao Base Instalada'),
+  SMTP_TLS_REJECT_UNAUTHORIZED: z.string().optional().default('true'),
   LDAP_URL: z.string().optional().default(''),
   LDAP_BASE_DN: z.string().optional().default(''),
   LDAP_BIND_DN: z.string().optional().default(''),
@@ -145,8 +172,13 @@ const envSchema = z.object({
   UPLOAD_DIR: z.string().optional().default('./uploads'),
   WEBHOOK_ENCRYPTION_KEY: z.string().optional().default(''),
   WEBHOOK_WORKER_ENABLED: z.string().optional().default('false'),
-  WEBHOOK_WORKER_INTERVAL_MS: z.coerce.number().int().positive().default(5000),
-  WEBHOOK_WORKER_BATCH_SIZE: z.coerce.number().int().positive().default(20),
+  // Inválido/fora da faixa = padrão/limite (webhookSettings.parseBoundedInt), como o .NET; antes
+  // o despachante lia com parseInt e NaN virava intervalo de 1 ms e lote sem limite.
+  WEBHOOK_WORKER_INTERVAL_MS: z.string().optional().default(''),
+  WEBHOOK_WORKER_BATCH_SIZE: z.string().optional().default(''),
+  WEBHOOK_WORKER_IN_FLIGHT_TIMEOUT_MS: z.string().optional().default(''),
+  WEBHOOK_ALLOW_PRIVATE_TARGETS: z.string().optional().default('false'),
+  WEBHOOK_ALLOWED_TARGET_NETWORKS: z.string().optional().default(''),
 });
 
 let cachedEnv: EnvConfig | null = null;
@@ -157,6 +189,15 @@ function parseBoolean(value: string | undefined, defaultValue = false): boolean 
   }
 
   return BOOLEAN_TRUE_VALUES.has(String(value).trim().toLowerCase());
+}
+
+/** TRUST_PROXY → valor aceito pelo `app.set('trust proxy', …)` do Express. */
+export function parseTrustProxy(value: string | undefined): boolean | number | string {
+  const text = String(value ?? '').trim();
+  if (!text || /^(false|0|no|off)$/i.test(text)) return false;
+  if (/^(true|yes|on)$/i.test(text)) return true;
+  if (/^\d+$/.test(text)) return Number(text); // nº de proxies à frente
+  return text; // lista de redes/IPs confiáveis
 }
 
 function normalizeRuntimeEnvironment(source: NodeJS.ProcessEnv): RuntimeEnvironment {
@@ -263,13 +304,19 @@ function buildEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfig {
   validateWebhookKey(
     issues,
     values.WEBHOOK_ENCRYPTION_KEY,
-    parseBoolean(values.WEBHOOK_WORKER_ENABLED),
+    isWebhookWorkerEnabled(values.WEBHOOK_WORKER_ENABLED),
   );
+
+  const targetNetworks = parseAllowedTargetNetworks(values.WEBHOOK_ALLOWED_TARGET_NETWORKS);
+  for (const item of targetNetworks.invalid) {
+    issues.push(`${WEBHOOK_ALLOWED_TARGET_NETWORKS}: "${item}" nao e IP nem rede (CIDR).`);
+  }
 
   if (issues.length > 0) {
     throw new EnvValidationError(issues);
   }
 
+  const webhookWorker = resolveWebhookWorkerSettings(values as unknown as NodeJS.ProcessEnv);
   const smtpPort = Number.parseInt(values.SMTP_PORT || '587', 10);
   const ldapTimeoutMs = Number.parseInt(values.LDAP_TIMEOUT_MS || '5000', 10);
 
@@ -299,6 +346,9 @@ function buildEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfig {
       rateLimitEnabled: parseBoolean(values.RATE_LIMIT_ENABLED, true),
       rateLimitMax: values.RATE_LIMIT_MAX,
       rateLimitWindowMs: values.RATE_LIMIT_WINDOW_MS,
+      authRateLimitMax: values.AUTH_RATE_LIMIT_MAX,
+      authRateLimitWindowMs: values.AUTH_RATE_LIMIT_WINDOW_MS,
+      trustProxy: parseTrustProxy(values.TRUST_PROXY),
     },
     security: {
       exposePasswordResetToken: parseBoolean(values.EXPOSE_PASSWORD_RESET_TOKEN),
@@ -315,6 +365,8 @@ function buildEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfig {
       password: values.SMTP_PASSWORD || '',
       fromEmail: values.SMTP_FROM_EMAIL,
       fromName: values.SMTP_FROM_NAME,
+      // false volta ao comportamento antigo (aceitar certificado próprio/autoassinado). Mesmo nome do .NET.
+      tlsRejectUnauthorized: parseBoolean(values.SMTP_TLS_REJECT_UNAUTHORIZED, true),
     },
     ldap: {
       url: values.LDAP_URL || '',
@@ -335,9 +387,12 @@ function buildEnvConfig(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     },
     webhook: {
       encryptionKey: values.WEBHOOK_ENCRYPTION_KEY || '',
-      workerEnabled: parseBoolean(values.WEBHOOK_WORKER_ENABLED, false),
-      workerIntervalMs: values.WEBHOOK_WORKER_INTERVAL_MS,
-      workerBatchSize: values.WEBHOOK_WORKER_BATCH_SIZE,
+      workerEnabled: isWebhookWorkerEnabled(values.WEBHOOK_WORKER_ENABLED),
+      workerIntervalMs: webhookWorker.intervalMs,
+      workerBatchSize: webhookWorker.batchSize,
+      workerInFlightTimeoutMs: webhookWorker.inFlightTimeoutMs,
+      allowPrivateTargets: parseBoolean(values.WEBHOOK_ALLOW_PRIVATE_TARGETS, false),
+      allowedTargetNetworks: targetNetworks.networks.map((n) => `${n.address}/${n.prefix}`),
     },
   };
 }

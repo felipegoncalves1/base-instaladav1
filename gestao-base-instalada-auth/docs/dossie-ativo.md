@@ -144,4 +144,4 @@ O botão **"Ver dossiê"** (ícone `BookOpen`) aparece nas tabelas de:
 
 ## Arquivo de serviço
 
-`backend/src/services/DossieService.ts` → método `getAtivoDossie(ativoId, buId, scope)`
+`backend-dotnet/src/Techub.BaseInstalada.Application/Dossie/DossieService.cs` → método `GetAtivoAsync(ativoId)` (empresa e abrangência pelo contexto da sessão); rota em `Api/Controllers/DossieController.cs`

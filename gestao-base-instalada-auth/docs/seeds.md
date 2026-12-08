@@ -1,80 +1,33 @@
-# Guia de Seeds — Gestão Base Instalada
+# Dados iniciais (seeds) — backend .NET
 
-## Estratégia de seeds
+> Reescrito na **B15 parte 2** (ADR-043). Os seeds do Knex (`00_system_seed`, permissões operacionais, homologação, dados de exemplo) saíram com o
+> backend Node. As credenciais padrão de desenvolvimento que este documento listava eram as desses seeds: se alguma conta ainda usa senha padrão no
+> banco, troque-a.
 
-O projeto possui dois tipos de seed:
+## Como o banco ganha os dados
 
-| Arquivo | Tipo | Ambiente | Comportamento |
-|---|---|---|---|
-| `00_system_seed.ts` | Sistema | Qualquer | **SEGURO** — idempotente, nunca apaga dados |
-| `initial_seed.ts` | Desenvolvimento | Apenas banco novo/local | **DESTRUTIVO** — apaga tudo antes de inserir |
-| `20260528180000_operational_permissions_seed.ts` | Permissões operacionais | Qualquer | **SEGURO** — idempotente |
-| `20260529100000_sample_operational_data.ts` | Dados de demo | Dev/homologação | Dados de exemplo para demonstração |
+1. **Esquema:** as migrations do EF (`backend-dotnet/src/Techub.BaseInstalada.Data/Migrations`). As duas primeiras são a base (o esquema do Node).
+2. **Dados existentes:** a carga do MySQL do Node com `tools/Techub.BaseInstalada.DataLoad` (usuários, perfis, permissões, empresas e todos os
+   cadastros), feita no banco só até a migration de base ([`backend-dotnet/README.md`, "Carga dos dados"](../backend-dotnet/README.md)).
+3. **Catálogo de permissões e conversões:** as migrations das histórias (`B01_…` a `B15_…`) incluem os módulos novos no catálogo de permissões (com o
+   perfil Administrador onde a história pede) e rodam as conversões de dados com relatório. Não há seed separado.
+4. **Primeiro administrador global** (banco sem a conta `master`): `backend-dotnet/docs/conceder-admin-global.sql`.
 
----
-
-## Banco de dados novo (desenvolvimento local)
-
-Use quando o banco está vazio ou pode ser recriado do zero:
+## Banco novo, sem carga (desenvolvimento)
 
 ```bash
-# 1. Rodar migrations
-node_modules/.bin/knex --knexfile knexfile.ts migrate:latest
-
-# 2. Seed destrutivo (apenas em banco novo)
-node_modules/.bin/knex --knexfile knexfile.ts seed:run --specific initial_seed.ts
-
-# 3. Seed de permissões operacionais
-node_modules/.bin/knex --knexfile knexfile.ts seed:run --specific 20260528180000_operational_permissions_seed.ts
-
-# 4. (Opcional) Dados de demo
-node_modules/.bin/knex --knexfile knexfile.ts seed:run --specific 20260529100000_sample_operational_data.ts
+cd backend-dotnet
+dotnet tool restore
+# conexão só no processo: $env:ConnectionStrings__BaseInstalada = [Environment]::GetEnvironmentVariable('ConnectionStrings__BaseInstalada','User')
+dotnet ef database update --project src/Techub.BaseInstalada.Data --startup-project src/Techub.BaseInstalada.Data
 ```
 
----
+O banco fica só com o esquema e os dados que as migrations das histórias incluem; usuários, perfis e empresas vêm da carga do MySQL. Num banco
+totalmente novo, sem carga, a primeira conta precisa ser criada direto no banco (com o hash bcrypt de uma senha forte) e receber o administrador
+global pelo script acima; as demais contas são criadas pela tela de usuários. O caminho normal do desenvolvimento é o banco `baseinstalada_dev`
+já carregado.
 
-## Banco persistente (produção / homologação / dados reais)
+## Novo módulo de permissão
 
-Use apenas o seed idempotente — **nunca `initial_seed.ts`**:
-
-```bash
-# 1. Rodar migrations (sempre seguro)
-node_modules/.bin/knex --knexfile knexfile.ts migrate:latest
-
-# 2. Seed idempotente do sistema (roles, permissions, usuário admin se não existir)
-node_modules/.bin/knex --knexfile knexfile.ts seed:run --specific 00_system_seed.ts
-
-# 3. Seed de permissões operacionais (idempotente)
-node_modules/.bin/knex --knexfile knexfile.ts seed:run --specific 20260528180000_operational_permissions_seed.ts
-```
-
-**O que `00_system_seed.ts` faz (e NÃO faz):**
-- ✅ Cria roles que não existem
-- ✅ Cria módulos/permissões que não existem
-- ✅ Cria BU padrão se não existir
-- ✅ Cria usuário admin se não existir
-- ✅ Cria config SMTP se não existir
-- ❌ **NUNCA** apaga dados existentes
-- ❌ **NUNCA** sobrescreve usuários, BUs ou permissões customizadas
-
----
-
-## Adicionar novo módulo em produção
-
-```bash
-# Adicionar permission e role_permissions para novo módulo
-# 1. Atualizar 00_system_seed.ts (adicionar módulo em ALL_MODULES)
-# 2. Rodar apenas o seed seguro
-node_modules/.bin/knex --knexfile knexfile.ts seed:run --specific 00_system_seed.ts
-```
-
----
-
-## Credenciais padrão (apenas dev)
-
-| Usuário | Login | Senha |
-|---|---|---|
-| Administrador Techub | admin | admin_password_123 |
-| Master User | master | master_password_123 |
-
-⚠️ **Altere as senhas antes de qualquer deploy em ambiente externo.**
+Inclua o módulo numa migration de dados da história (veja como os blocos B01 em diante fazem: `permissions` + `role_permissions` do Administrador,
+idempotente) e registre a mudança em `tests/Techub.BaseInstalada.Data.Tests/Schema/dotnet-evolucoes.json` quando houver esquema.

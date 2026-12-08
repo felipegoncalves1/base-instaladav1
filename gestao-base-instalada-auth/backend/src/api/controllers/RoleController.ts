@@ -1,8 +1,16 @@
 import { Response } from 'express';
 import db from '../../config/db';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { AuditService } from '../../services/AuditService';
+import { fieldError } from '../errors/AppError';
+import {
+  duplicateEntryError,
+  MESSAGES,
+  parseStrictId,
+  ROLE_UNIQUE_INDEXES,
+  roleNameConflictError,
+} from '../../services/UserAdminRules';
 
 const PERMISSION_CATALOG: Record<string, { parent_key: string; parent_label: string; display_name: string; sort_order: number }> = {
   usuarios: { parent_key: 'administracao', parent_label: 'Administracao', display_name: 'Usuarios', sort_order: 10 },
@@ -17,10 +25,10 @@ const PERMISSION_CATALOG: Record<string, { parent_key: string; parent_label: str
 export class RoleController {
   public static async list(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const roles = await db('roles').where({ deleted_at: null }).select('id', 'name', 'description');
+      const roles = await db('roles').where({ deleted_at: null }).select('id', 'name', 'description').orderBy('id', 'asc');
       sendSuccess(res, roles, 'Perfis carregados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar perfis.');
+      sendServiceError(res, err, 'Erro ao carregar perfis.', 400);
     }
   }
 
@@ -35,7 +43,18 @@ export class RoleController {
     const actorId = req.user ? req.user.id : 1;
 
     try {
-      const [id] = await db('roles').insert({ name, description });
+      // roles_name_unique vale para a tabela inteira (a exclusão é lógica): confere
+      // antes, para dizer no campo se o nome está em uso ou pertence a um perfil excluído.
+      const existing = await db('roles').where({ name }).first('id', 'deleted_at');
+      const conflict = roleNameConflictError(existing);
+      if (conflict) throw conflict;
+
+      let id: number;
+      try {
+        [id] = await db('roles').insert({ name, description });
+      } catch (err) {
+        throw duplicateEntryError(err, ROLE_UNIQUE_INDEXES) ?? err;
+      }
 
       await AuditService.log({
         actorUserId: actorId,
@@ -50,30 +69,35 @@ export class RoleController {
 
       sendSuccess(res, { id }, 'Perfil funcional criado com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao criar perfil.');
+      sendServiceError(res, err, 'Erro ao criar perfil.', 400);
     }
   }
 
   public static async listPermissions(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
-      const roleId = req.query.role_id ? parseInt(req.query.role_id as string, 10) : null;
-      const perms = await db('permissions as p')
-        .leftJoin('role_permissions as rp', function () {
-          this.on('rp.permission_id', '=', 'p.id');
-          if (roleId) {
-            this.andOn('rp.role_id', '=', db.raw('?', [roleId]));
-          }
-        })
-        .where('p.deleted_at', null)
-        .select(
-          'p.id',
-          'p.module_name',
-          'p.description',
-          'rp.can_create',
-          'rp.can_read',
-          'rp.can_update',
-          'rp.can_delete'
-        );
+      // Sem role_id: o catálogo, um módulo por linha e sem marcações (antes o LEFT JOIN sem
+      // filtro de perfil devolvia uma linha por perfil). role_id inválido: 400 no campo.
+      const rawRoleId = req.query.role_id;
+      let roleId: number | null = null;
+      if (rawRoleId !== undefined && rawRoleId !== '') {
+        roleId = parseStrictId(rawRoleId);
+        if (roleId === null) throw fieldError('role_id', MESSAGES.roleInvalid);
+      }
+
+      const query = db('permissions as p').where('p.deleted_at', null);
+      if (roleId !== null) {
+        const selectedRoleId = roleId;
+        query
+          .leftJoin('role_permissions as rp', function () {
+            this.on('rp.permission_id', '=', 'p.id')
+              .andOn('rp.role_id', '=', db.raw('?', [selectedRoleId]))
+              .andOnNull('rp.deleted_at');
+          })
+          .select('p.id', 'p.module_name', 'p.description', 'rp.can_create', 'rp.can_read', 'rp.can_update', 'rp.can_delete');
+      } else {
+        query.select('p.id', 'p.module_name', 'p.description');
+      }
+      const perms: any[] = await query.orderBy('p.module_name', 'asc').orderBy('p.id', 'asc');
 
       const result = perms
         .map((permission) => {
@@ -97,13 +121,19 @@ export class RoleController {
 
       sendSuccess(res, result, 'Permissoes do sistema carregadas.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar permissoes.');
+      sendServiceError(res, err, 'Erro ao carregar permissoes.', 400);
     }
   }
 
   public static async updatePermissions(req: AuthenticatedRequest, res: Response): Promise<void> {
-    const { id } = req.params;
+    const roleId = parseStrictId(req.params.id);
     const permissionsList = req.body;
+
+    // Id estrito: antes "5abc" chegava ao WHERE como texto e o MySQL o lia como 5.
+    if (roleId === null) {
+      sendError(res, MESSAGES.roleNotFound, null, 404, 'NOT_FOUND');
+      return;
+    }
 
     if (!Array.isArray(permissionsList)) {
       sendError(res, 'Lista de permissoes deve ser um array.', null, 400);
@@ -113,11 +143,18 @@ export class RoleController {
     const actorId = req.user ? req.user.id : 1;
 
     try {
+      // Perfil inexistente ou excluído não tem a matriz alterada.
+      const role = await db('roles').where({ id: roleId }).whereNull('deleted_at').first('id');
+      if (!role) {
+        sendError(res, MESSAGES.roleNotFound, null, 404, 'NOT_FOUND');
+        return;
+      }
+
       await db.transaction(async (trx) => {
-        await trx('role_permissions').where({ role_id: id }).del();
+        await trx('role_permissions').where({ role_id: roleId }).del();
 
         const insertList = permissionsList.map((p) => ({
-          role_id: id,
+          role_id: roleId,
           permission_id: p.permission_id,
           can_create: !!p.can_create,
           can_read: !!p.can_read,
@@ -134,7 +171,7 @@ export class RoleController {
         actorUserId: actorId,
         action: 'alteracao_papel_permissao',
         entity: 'role_permissions',
-        recordId: parseInt(id, 10),
+        recordId: roleId,
         result: 'SUCCESS',
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
@@ -143,17 +180,20 @@ export class RoleController {
 
       sendSuccess(res, null, 'Matriz de permissoes atualizada com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar permissoes.');
+      sendServiceError(res, err, 'Erro ao atualizar permissoes.', 400);
     }
   }
 
   public static async delete(req: AuthenticatedRequest, res: Response): Promise<void> {
-    const { id } = req.params;
     const actorId = req.user ? req.user.id : 1;
 
     try {
-      const roleIdInt = parseInt(id, 10);
-      
+      const roleIdInt = parseStrictId(req.params.id);
+      if (roleIdInt === null) {
+        sendError(res, MESSAGES.roleNotFound, null, 404, 'NOT_FOUND');
+        return;
+      }
+
       // 1. Impedir exclusão do Administrador default (ID 1)
       if (roleIdInt === 1) {
         sendError(res, 'O perfil Administrador padrão é blindado e não pode ser excluído.', null, 400);
@@ -162,7 +202,7 @@ export class RoleController {
 
       const role = await db('roles').where({ id: roleIdInt, deleted_at: null }).first();
       if (!role) {
-        sendError(res, 'Perfil funcional não encontrado.', null, 404);
+        sendError(res, MESSAGES.roleNotFound, null, 404, 'NOT_FOUND');
         return;
       }
 
@@ -198,14 +238,17 @@ export class RoleController {
 
       sendSuccess(res, null, 'Perfil funcional excluído com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao excluir perfil.');
+      sendServiceError(res, err, 'Erro ao excluir perfil.', 400);
     }
   }
 
   public static async listUsersByRole(req: AuthenticatedRequest, res: Response): Promise<void> {
-    const { id } = req.params;
     try {
-      const roleIdInt = parseInt(id, 10);
+      const roleIdInt = parseStrictId(req.params.id);
+      if (roleIdInt === null) {
+        sendError(res, MESSAGES.roleNotFound, null, 404, 'NOT_FOUND');
+        return;
+      }
       const users = await db('user_business_units as ubu')
         .join('users as u', 'ubu.user_id', 'u.id')
         .join('business_units as bu', 'ubu.business_unit_id', 'bu.id')
@@ -220,11 +263,12 @@ export class RoleController {
           'bu.id as bu_id',
           'bu.name as bu_name',
           'bu.code as bu_code'
-        );
+        )
+        .orderBy('u.name', 'asc')
+        .orderBy('ubu.id', 'asc');
       sendSuccess(res, users, 'Usuários do perfil carregados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar usuários do perfil.');
+      sendServiceError(res, err, 'Erro ao carregar usuários do perfil.', 400);
     }
   }
 }
-

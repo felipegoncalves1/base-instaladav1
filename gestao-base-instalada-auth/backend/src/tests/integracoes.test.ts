@@ -71,6 +71,8 @@ jest.mock('../services/DomainEventService', () => ({
 jest.mock('../services/AuditService', () => ({
   AuditService: {
     log: jest.fn().mockResolvedValue(undefined),
+    // Trilha pela transação do item (etapa 9a, item 81).
+    logWith: jest.fn().mockResolvedValue(undefined),
     normalizeIp: jest.fn((ip: string) => ip ?? '127.0.0.1'),
   },
 }));

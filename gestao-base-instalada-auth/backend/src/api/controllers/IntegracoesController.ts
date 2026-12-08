@@ -1,10 +1,36 @@
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
-import { IntegracaoEscopoService, EscopoContratadoPayload } from '../../services/IntegracaoEscopoService';
+import { IntegracaoEscopoService, EscopoContratadoPayload, httpStatusForImportStatus } from '../../services/IntegracaoEscopoService';
 import { AuditService } from '../../services/AuditService';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 
 const MAX_ITEMS = 500;
+
+export const INTEGRATION_SCOPE_ERROR_MESSAGE = 'Erro interno ao processar escopo contratado.';
+export const INTEGRATION_SCOPE_ERROR_CODE = 'INTEGRATION_SCOPE_ERROR';
+
+/** Erro do mysql2/driver (mesma regra do `sendServiceError`). */
+function isDriverError(err: any): boolean {
+  return Boolean(err?.sqlMessage || err?.sqlState || (typeof err?.code === 'string' && /^(ER_|ECONN|ETIMEDOUT|PROTOCOL_)/.test(err.code)));
+}
+
+/**
+ * Resposta de erro do recebimento. Erro de regra (status 4xx) mantém a mensagem e o
+ * código; erro inesperado (sem status, 5xx ou do driver) responde 500 com a mensagem
+ * padrão da rota e INTEGRATION_SCOPE_ERROR — o detalhe técnico fica no log do
+ * servidor. Antes o 500 devolvia o texto e o código do driver (ex.: ER_NO_SUCH_TABLE).
+ */
+export function integrationFailureResponse(err: any): { status: number; message: string; code: string } {
+  const rawStatus = Number(err?.status ?? err?.statusCode);
+  const status = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+  const driver = isDriverError(err);
+  if (status < 500 && !driver && typeof err?.message === 'string' && err.message.trim()) {
+    const code = typeof err?.code === 'string' && /^[A-Z][A-Z0-9_]+$/.test(err.code) ? err.code : INTEGRATION_SCOPE_ERROR_CODE;
+    return { status, message: err.message, code };
+  }
+  console.error('[IntegracoesController] erro não tratado no recebimento:', err);
+  return { status: 500, message: INTEGRATION_SCOPE_ERROR_MESSAGE, code: INTEGRATION_SCOPE_ERROR_CODE };
+}
 
 export class IntegracoesController {
 
@@ -61,31 +87,27 @@ export class IntegracoesController {
         body,
       );
 
-      const httpStatus = result.status === 'IGNORADO_POR_IDEMPOTENCIA' ? 200
-        : result.status === 'ERRO' ? 422
-        : result.status === 'PROCESSADO_COM_ERROS' ? 207
-        : 201;
+      // Mesmo status que o service grava em integration_logs.http_status.
+      const httpStatus = httpStatusForImportStatus(result.status);
 
+      // Item 85 (portabilidade): o 422 (todos os itens com erro) segue com o envelope
+      // de sucesso — contrato já consumido pelo cliente da integração.
       sendSuccess(res, result, 'Escopo contratado processado com sucesso.', httpStatus);
     } catch (err: any) {
+      const failure = integrationFailureResponse(err);
       await IntegracaoEscopoService.writeLog({
         businessUnitId,
         sourceSystem: body.sourceSystem,
         correlationId,
         idempotencyKey,
-        httpStatus: err?.status ?? 500,
+        httpStatus: failure.status,
         status: 'ERRO',
         requestSummary: `itens=${body.itens?.length ?? 0} externalId=${body.externalId ?? '-'}`,
+        // Log técnico interno (mascarado): guarda o detalhe que a resposta não mostra.
         errorMessage: err?.message ?? 'Erro interno',
         startedAt,
       });
-      sendError(
-        res,
-        err?.message ?? 'Erro interno ao processar escopo contratado.',
-        [],
-        err?.status ?? 500,
-        err?.code ?? 'INTEGRATION_SCOPE_ERROR',
-      );
+      sendError(res, failure.message, [], failure.status, failure.code);
     }
   }
 
@@ -103,11 +125,11 @@ export class IntegracoesController {
         status: req.query.status as string,
         dataInicio: req.query.data_inicio as string,
         dataFim: req.query.data_fim as string,
-      });
+      }, req.operationalScope);
 
       sendSuccess(res, result);
     } catch (err: any) {
-      sendError(res, err?.message ?? 'Erro ao listar importações.', null, err?.status ?? 500);
+      sendServiceError(res, err, 'Erro ao listar importações.');
     }
   }
 
@@ -122,10 +144,10 @@ export class IntegracoesController {
     }
 
     try {
-      const record = await IntegracaoEscopoService.getImport(businessUnitId, importId);
+      const record = await IntegracaoEscopoService.getImport(businessUnitId, importId, req.operationalScope);
       sendSuccess(res, record);
     } catch (err: any) {
-      sendError(res, err?.message ?? 'Erro ao buscar importação.', null, err?.status ?? 500);
+      sendServiceError(res, err, 'Erro ao buscar importação.');
     }
   }
 
@@ -140,10 +162,10 @@ export class IntegracoesController {
     }
 
     try {
-      const result = await IntegracaoEscopoService.getDiagnostico(businessUnitId, importId);
+      const result = await IntegracaoEscopoService.getDiagnostico(businessUnitId, importId, req.operationalScope);
       sendSuccess(res, result);
     } catch (err: any) {
-      sendError(res, err?.message ?? 'Erro ao gerar diagnóstico.', null, err?.status ?? 500);
+      sendServiceError(res, err, 'Erro ao gerar diagnóstico.');
     }
   }
 
@@ -161,10 +183,10 @@ export class IntegracoesController {
     }
 
     try {
-      const result = await IntegracaoEscopoService.repararImportacao(businessUnitId, importId, actorId, ip, ua as string);
+      const result = await IntegracaoEscopoService.repararImportacao(businessUnitId, importId, actorId, ip, ua as string, req.operationalScope);
       sendSuccess(res, result);
     } catch (err: any) {
-      sendError(res, err?.message ?? 'Erro ao reparar importação.', null, err?.status ?? 500);
+      sendServiceError(res, err, 'Erro ao reparar importação.');
     }
   }
 
@@ -184,11 +206,11 @@ export class IntegracoesController {
         modeloAtivoId: req.query.modelo_ativo_id ? Number(req.query.modelo_ativo_id) : undefined,
         status: req.query.status as string,
         search: req.query.search as string,
-      });
+      }, req.operationalScope);
 
       sendSuccess(res, result);
     } catch (err: any) {
-      sendError(res, err?.message ?? 'Erro ao listar itens do escopo contratado.', null, err?.status ?? 500);
+      sendServiceError(res, err, 'Erro ao listar itens do escopo contratado.');
     }
   }
 }

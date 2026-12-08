@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Testes da ferramenta de carga MySQL → SQL Server (ADR-026): ordem pelas FKs, conversões, regras de recusa/truncate, SEQUENCE e relatório —
+       com fontes e destinos em memória; nenhuma conexão com MySQL nem SQL Server. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\tools\Techub.BaseInstalada.DataLoad\Techub.BaseInstalada.DataLoad.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- O catálogo do MySQL (a cópia local congelada do Data.Tests, Schema/catalog.snapshot.json) e o script de inicialização da SEQUENCE:
+       o plano de cópia é conferido contra a estrutura real da origem e o cálculo da SEQUENCE contra o docs/carga-ciclo-codigo.sql. -->
+  <ItemGroup>
+    <Content Include="..\Techub.BaseInstalada.Data.Tests\Schema\catalog.snapshot.json" Link="Schema\catalog.snapshot.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\docs\carga-ciclo-codigo.sql" Link="Docs\carga-ciclo-codigo.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

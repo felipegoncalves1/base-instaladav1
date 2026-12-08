@@ -6,7 +6,7 @@ O sistema agora mascara dados sensiveis antes de persistir logs tecnicos, audito
 
 ## Utilitarios centrais
 
-- Backend: `backend/src/utils/sensitiveData.ts`
+- Backend: `backend-dotnet/src/Shared/Techub.Core.Application/Security/SensitiveDataMasker.cs` (porta fiel do utilitário do Node)
 - Frontend: `frontend/src/utils/security.ts`
 
 ## Campos e padroes protegidos
@@ -54,7 +54,10 @@ Strings com padroes inline como `authorization=...`, `token=...` e `Bearer ...` 
 - `domain_events.payload_json`
 - `domain_events.metadata_json`
 - `integration_imports.raw_payload_json`
-- `integration_imports.result_json`
+- `integration_imports.result_json` — exceto `sourceSystem`, `externalId` e `externalItemId`,
+  que ficam sem máscara (já estão sem máscara nas colunas `source_system`, `external_id` e
+  `external_item_id`; mascarados, ids de 10 a 14 dígitos viravam "********90" e o reenvio
+  idempotente devolvia o resultado estragado ao cliente da integração)
 - `integration_logs.request_summary`
 - `integration_logs.response_summary`
 

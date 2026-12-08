@@ -1,0 +1,53 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Permite fixar versões de dependências transitivas (ex.: correções de segurança), como no techub-oe -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <!-- Versões alinhadas ao techub-oe (src/backend/Directory.Packages.props) onde o pacote é o mesmo. -->
+  <ItemGroup Label="Domain / Application">
+    <PackageVersion Include="FluentValidation" Version="12.2.0" />
+    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.13" />
+  </ItemGroup>
+  <ItemGroup Label="Infrastructure">
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13" />
+    <!-- Tokens JWT (JsonWebTokenHandler, transitivo): mesmo pacote/versão do techub-oe -->
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.13" />
+    <!-- Verificação dos hashes bcrypt existentes (senhas e refresh tokens gravados pelo Node). MIT. 4.2.0 de 11/05/2026 -->
+    <PackageVersion Include="BCrypt.Net-Next" Version="4.2.0" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.13" />
+  </ItemGroup>
+  <ItemGroup Label="Exportação (licenças permissivas: não atualizar sem conferir a licença)">
+    <!-- Planilhas .xlsx (MIT), mesma versão do techub-oe -->
+    <PackageVersion Include="ClosedXML" Version="0.105.1" />
+    <!-- Dependência do ClosedXML: 1.x é Apache-2.0; a 2.x usa a Six Labors Split License (paga acima de um faturamento). Fixada como no techub-oe -->
+    <PackageVersion Include="SixLabors.Fonts" Version="1.0.1" />
+  </ItemGroup>
+  <ItemGroup Label="E-mail e diretório (licenças permissivas: não atualizar sem conferir a licença)">
+    <!-- SMTP (MIT), mesma versão do techub-oe; traz MimeKit (MIT) e BouncyCastle.Cryptography (MIT). ADR-023 -->
+    <PackageVersion Include="MailKit" Version="4.18.2" />
+    <!-- Cliente LDAP gerenciado (MIT), mesma versão do techub-oe: valida o certificado por callback também no Linux. ADR-023 -->
+    <PackageVersion Include="Novell.Directory.Ldap.NETStandard" Version="4.0.0" />
+  </ItemGroup>
+  <ItemGroup Label="Ferramenta de carga MySQL → SQL Server (licenças permissivas: não atualizar sem conferir a licença)">
+    <!-- Cliente MySQL (MIT), só na ferramenta tools/Techub.BaseInstalada.DataLoad (lê a origem). 2.6.2 de 11/08/2026; a 3.0.0 (11/2026) exige
+         Microsoft.Extensions.* 10.0.15, acima das fixadas aqui. ADR-026 -->
+    <PackageVersion Include="MySqlConnector" Version="2.6.2" />
+  </ItemGroup>
+  <ItemGroup Label="Transitivos fixados (segurança)">
+    <!-- Microsoft.Data.SqlClient (via EF Core SqlServer) depende de System.Security.Cryptography.Pkcs vulnerável (mesma fixação do techub-oe) -->
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+  </ItemGroup>
+  <ItemGroup Label="Testes">
+    <PackageVersion Include="xunit.v3" Version="4.0.2" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
+  </ItemGroup>
+</Project>

@@ -3,6 +3,22 @@ import tls from 'tls';
 import db from '../config/db';
 import { env } from '../config/env';
 
+/**
+ * URL LDAP que o ldapjs recusa ("… is an invalid LDAP url"). Antes o `createClient` ficava fora do
+ * `try` e o texto da biblioteca subia até a resposta (check-ad, login AD, teste e gravação do LDAP).
+ */
+export const LDAP_URL_INVALID_MESSAGE = 'URL do servidor LDAP inválida. Use ldap://servidor:389 ou ldaps://servidor:636.';
+
+/** Erro de regra do check-ad com URL LDAP inválida na configuração. */
+export class LdapUrlError extends Error {
+  status = 400;
+  code = 'LDAP_URL_INVALID';
+  constructor() {
+    super(LDAP_URL_INVALID_MESSAGE);
+    this.name = 'LdapUrlError';
+  }
+}
+
 export type LdapAuthStage = 'connect' | 'service_bind' | 'search' | 'status_check' | 'user_bind';
 
 export type LdapAuthCode =
@@ -105,6 +121,16 @@ export class LdapService {
 
   private static normalizePem(pem: string): string {
     return String(pem || '').replace(/\\n/g, '\n').trim();
+  }
+
+  /** `ldap.createClient` sem lançar: URL inválida = nulo (quem chama devolve o erro de regra). */
+  private static tryCreateClient(options: ldap.ClientOptions): ldap.Client | null {
+    try {
+      return ldap.createClient(options);
+    } catch (err: any) {
+      console.warn('[LDAP] URL do servidor recusada pelo ldapjs:', err?.message);
+      return null;
+    }
   }
 
   private static sanitizeServerName(serverName?: string): string {
@@ -705,8 +731,11 @@ export class LdapService {
         baseDn: map['LDAP_BASE_DN'] || env.ldap.baseDn,
         bindDn: map['LDAP_BIND_DN'] || env.ldap.bindDn,
         bindPassword: map['LDAP_BIND_PASSWORD'] || env.ldap.bindPassword,
-        authUsername: map['LDAP_AUTH_USERNAME'] || map['LDAP_BIND_DN'] || env.ldap.bindDn,
-        authPassword: map['LDAP_AUTH_PASSWORD'] || map['LDAP_BIND_PASSWORD'] || env.ldap.bindPassword,
+        // Conta de consulta: banco (LDAP_AUTH_* ou LDAP_BIND_*) e, sem nada no banco, o ambiente
+        // (env.ldap.authUsername/authPassword = LDAP_AUTH_* com reserva em LDAP_BIND_*, como o
+        // env.ts valida). Antes o ambiente só oferecia LDAP_BIND_DN/LDAP_BIND_PASSWORD.
+        authUsername: map['LDAP_AUTH_USERNAME'] || map['LDAP_BIND_DN'] || env.ldap.authUsername,
+        authPassword: map['LDAP_AUTH_PASSWORD'] || map['LDAP_BIND_PASSWORD'] || env.ldap.authPassword,
         timeoutMs: this.parseNumber(map['LDAP_TIMEOUT_MS'], env.ldap.timeoutMs, 1000, 120000),
         tlsRejectUnauthorized: this.parseBoolean(map['LDAP_TLS_REJECT_UNAUTHORIZED'], env.ldap.tlsRejectUnauthorized),
         tlsUseSystemCa: this.parseBoolean(map['LDAP_TLS_USE_SYSTEM_CA'], env.ldap.tlsUseSystemCa),
@@ -730,8 +759,8 @@ export class LdapService {
         baseDn: env.ldap.baseDn,
         bindDn: env.ldap.bindDn,
         bindPassword: env.ldap.bindPassword,
-        authUsername: env.ldap.bindDn,
-        authPassword: env.ldap.bindPassword,
+        authUsername: env.ldap.authUsername,
+        authPassword: env.ldap.authPassword,
         timeoutMs: env.ldap.timeoutMs,
         tlsRejectUnauthorized: env.ldap.tlsRejectUnauthorized,
         tlsUseSystemCa: env.ldap.tlsUseSystemCa,
@@ -763,7 +792,7 @@ export class LdapService {
       return { success: false, error: 'URL, usuário e senha LDAP são obrigatórios para teste.' };
     }
 
-    const client = ldap.createClient({
+    const client = this.tryCreateClient({
       url: String(input.url),
       timeout: timeoutMs,
       connectTimeout: timeoutMs,
@@ -776,6 +805,9 @@ export class LdapService {
         skipHostnameCheck: input.tlsSkipHostnameCheck
       })
     });
+    if (!client) {
+      return { success: false, error: LDAP_URL_INVALID_MESSAGE };
+    }
 
     try {
       await this.bindClient(client, String(input.authUsername), String(input.authPassword));
@@ -802,7 +834,7 @@ export class LdapService {
       return this.toLdapFailure('service_bind', 'LDAP_SERVICE_BIND_FAILED', 'Falha na autenticação da conta de consulta LDAP.');
     }
 
-    const client = ldap.createClient({
+    const client = this.tryCreateClient({
       url: config.url,
       timeout: config.timeoutMs,
       connectTimeout: config.timeoutMs,
@@ -815,6 +847,9 @@ export class LdapService {
         skipHostnameCheck: config.tlsSkipHostnameCheck
       })
     });
+    if (!client) {
+      return this.toLdapFailure('connect', 'LDAP_CONNECTION_ERROR', LDAP_URL_INVALID_MESSAGE);
+    }
 
     try {
       // Stage 1: service bind for search permissions.
@@ -902,7 +937,7 @@ export class LdapService {
       return null;
     }
 
-    const client = ldap.createClient({
+    const client = this.tryCreateClient({
       url: config.url,
       timeout: config.timeoutMs,
       connectTimeout: config.timeoutMs,
@@ -915,6 +950,10 @@ export class LdapService {
         skipHostnameCheck: config.tlsSkipHostnameCheck
       })
     });
+    if (!client) {
+      // Não é "usuário não encontrado": a configuração do AD está errada.
+      throw new LdapUrlError();
+    }
 
     try {
       await this.bindClient(client, config.authUsername, config.authPassword);

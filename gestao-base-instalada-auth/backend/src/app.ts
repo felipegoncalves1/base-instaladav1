@@ -5,6 +5,10 @@ import { errorHandler } from './api/middlewares/errorHandler';
 import { contentTypeGuard, createCorsMiddleware, rateLimitMiddleware, securityHeadersMiddleware } from './api/middlewares/httpSecurity';
 import { sendError, sendSuccess } from './api/utils/response';
 import { requestContextMiddleware } from './utils/requestContext';
+import { installAsyncRouteErrors } from './api/middlewares/asyncRouteErrors';
+
+// Erro em handler async vai para o errorHandler em vez de derrubar o processo.
+installAsyncRouteErrors();
 
 interface CreateAppOptions {
   beforeNotFound?: (app: Express) => void;
@@ -12,6 +16,8 @@ interface CreateAppOptions {
 
 export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
+  // Atrás de proxy reverso, o IP real do cliente (limite de requisições, auditoria).
+  app.set('trust proxy', env.http.trustProxy);
 
   app.use(requestContextMiddleware);
   app.use(securityHeadersMiddleware);

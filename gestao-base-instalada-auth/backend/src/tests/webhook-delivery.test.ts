@@ -4,6 +4,7 @@ import { WebhookDeliveryService } from '../services/WebhookDeliveryService';
 
 const dbChain: any = {
   where:    jest.fn().mockReturnThis(),
+  whereIn:  jest.fn().mockReturnThis(),
   andWhere: jest.fn().mockReturnThis(),
   first:    jest.fn(),
   insert:   jest.fn().mockResolvedValue([1]),

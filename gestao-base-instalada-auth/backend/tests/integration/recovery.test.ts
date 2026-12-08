@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { AuthService } from '../../src/services/AuthService';
 import { AuthController } from '../../src/api/controllers/AuthController';
+import { hashOneTimeToken } from '../../src/utils/oneTimeToken';
 
 jest.setTimeout(30000);
 
@@ -77,7 +78,8 @@ describe('Password Recovery and Reset Integration Tests', () => {
       .first();
 
     expect(tokenRecord).toBeDefined();
-    expect(tokenRecord.token).toBeDefined();
+    // Só o SHA-256 do token fica no banco.
+    expect(tokenRecord.token).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('should reset password with a valid token', async () => {
@@ -86,7 +88,7 @@ describe('Password Recovery and Reset Integration Tests', () => {
 
     await db('password_reset_tokens').insert({
       user_id: testUserId,
-      token,
+      token: hashOneTimeToken(token),
       expires_at: expiresAt
     });
 
@@ -108,7 +110,7 @@ describe('Password Recovery and Reset Integration Tests', () => {
     const match = await bcrypt.compare(newPassword, updatedUser.password_hash);
     expect(match).toBe(true);
 
-    const usedToken = await db('password_reset_tokens').where({ token }).first();
+    const usedToken = await db('password_reset_tokens').where({ token: hashOneTimeToken(token) }).first();
     expect(usedToken.used_at).not.toBeNull();
 
     const loginResult = await AuthService.login(testLogin, newPassword);

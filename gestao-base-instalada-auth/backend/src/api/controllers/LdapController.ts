@@ -1,9 +1,11 @@
 import { Response } from 'express';
 import db from '../../config/db';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { AuditService } from '../../services/AuditService';
 import { LdapService } from '../../services/LdapService';
+import { env } from '../../config/env';
+import { isUsableSubmittedSecret } from '../../utils/sensitiveData';
 
 const LDAP_CONFIG_KEYS = [
   'LDAP_URL',
@@ -53,6 +55,17 @@ const LDAP_DEFAULTS: { [key: string]: any } = {
   ldap_attr_last_logon_date: 'lastLogonTimestamp'
 };
 
+const FALSE_CONFIG_VALUES = new Set(['0', 'false', 'no', 'off', '']);
+
+/**
+ * Booleano gravado em system_configs para a tela: "0", "false", "no", "off" e vazio valem
+ * falso (sem diferenciar maiúsculas). Antes só "false" valia falso — "0" aparecia ligado na
+ * tela enquanto o LdapService o lia como desligado.
+ */
+export function readConfigBoolean(value: unknown): boolean {
+  return !FALSE_CONFIG_VALUES.has(String(value ?? '').trim().toLowerCase());
+}
+
 export class LdapController {
   private static async readConfigsMap() {
     const rows = await db('system_configs').whereIn('config_key', LDAP_CONFIG_KEYS);
@@ -76,7 +89,7 @@ export class LdapController {
           lowered === 'ldap_tls_use_system_ca' ||
           lowered === 'ldap_tls_skip_hostname_check'
         ) {
-          result[lowered] = String(value).toLowerCase() !== 'false';
+          result[lowered] = readConfigBoolean(value);
         } else if (lowered === 'ldap_timeout_ms') {
           result[lowered] = Number(value) || 5000;
         } else if (lowered !== 'ldap_bind_password' && lowered !== 'ldap_auth_password') {
@@ -89,7 +102,7 @@ export class LdapController {
 
       sendSuccess(res, result, 'Configuracoes de AD/LDAP carregadas.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar configuracoes de AD/LDAP.');
+      sendServiceError(res, err, 'Erro ao carregar configuracoes de AD/LDAP.', 400);
     }
   }
 
@@ -106,16 +119,30 @@ export class LdapController {
       ldap_tls_skip_hostname_check
     } = req.body;
 
-    if (!ldap_url || !ldap_auth_username || !ldap_auth_password) {
+    if (!ldap_url || !ldap_auth_username) {
       sendError(res, 'URL, usuario e senha LDAP sao obrigatorios para o teste.', null, 400);
       return;
     }
 
     try {
+      // A tela recebe a senha mascarada ("********"): mascarada ou vazia = testar com a senha
+      // gravada no banco (LDAP_AUTH_PASSWORD ou LDAP_BIND_PASSWORD) e, sem nada no banco, a do
+      // ambiente — a mesma ordem do LdapService. Antes testava com o texto "********" literal.
+      let authPassword = isUsableSubmittedSecret(ldap_auth_password) ? ldap_auth_password : '';
+      if (!authPassword) {
+        const currentMap = await LdapController.readConfigsMap();
+        authPassword = currentMap['LDAP_AUTH_PASSWORD'] || currentMap['LDAP_BIND_PASSWORD'] || env.ldap?.authPassword || '';
+      }
+
+      if (!authPassword) {
+        sendError(res, 'URL, usuario e senha LDAP sao obrigatorios para o teste.', null, 400);
+        return;
+      }
+
       const result = await LdapService.testConnection({
         url: String(ldap_url),
         authUsername: String(ldap_auth_username),
-        authPassword: String(ldap_auth_password),
+        authPassword,
         timeoutMs: Number(ldap_timeout_ms) || 5000,
         tlsRejectUnauthorized: ldap_tls_reject_unauthorized !== false,
         tlsUseSystemCa: ldap_tls_use_system_ca === true,
@@ -131,7 +158,7 @@ export class LdapController {
 
       sendSuccess(res, { success: true }, 'Teste de autenticacao/comunicacao LDAP executado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao testar autenticacao LDAP.');
+      sendServiceError(res, err, 'Erro ao testar autenticacao LDAP.', 400);
     }
   }
 
@@ -283,7 +310,7 @@ export class LdapController {
 
       sendSuccess(res, null, 'Configuracoes de AD/LDAP atualizadas com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao atualizar configuracoes de AD/LDAP.');
+      sendServiceError(res, err, 'Erro ao atualizar configuracoes de AD/LDAP.', 400);
     }
   }
 }

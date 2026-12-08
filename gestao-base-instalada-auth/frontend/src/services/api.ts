@@ -1,5 +1,7 @@
 import axios, { AxiosError } from 'axios';
-import type { InternalAxiosRequestConfig } from 'axios';
+import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
+import { setSessionExpiredMessage } from '../hooks/useSessionTimeout';
+import { emitContextNotice, type ContextNotice } from './contextNotice';
 
 // Uses whatever host the page was loaded from, so the same build works when
 // accessed via localhost or via the machine's network IP (backend and
@@ -39,6 +41,23 @@ const clearLocalSession = () => {
   localStorage.removeItem('permissions');
   localStorage.removeItem('active_bu_id');
 };
+
+// Contexto da sessão (bloco B04, CTX-02): a empresa e o Projeto ativos ficam na sessão do servidor — a tela não envia mais a empresa (o
+// cabeçalho x-business-unit-id saiu). Os avisos do servidor viram o evento de contextNotice.ts.
+export { CONTEXT_NOTICE_EVENT, type ContextNotice } from './contextNotice';
+
+const readNoticeHeader = (headers: any): ContextNotice | null => {
+  const raw = typeof headers?.get === 'function' ? headers.get('x-context-notice') : headers?.['x-context-notice'];
+  if (!raw) return null;
+  const codeRaw = String((typeof headers?.get === 'function' ? headers.get('x-context-notice-code') : headers?.['x-context-notice-code']) || '');
+  const [code, target] = codeRaw.split(':');
+  let message = String(raw);
+  try { message = decodeURIComponent(message); } catch { /* mensagem já legível */ }
+  return { code: code || 'context_notice', target: target || 'empresa', message };
+};
+
+/** CTX-01: o usuário perdeu a última empresa disponível — a sessão foi encerrada pelo servidor. */
+export const NO_COMPANY_AVAILABLE = 'NO_COMPANY_AVAILABLE';
 
 const redirectToLogin = () => {
   if (window.location.pathname !== '/login') {
@@ -114,24 +133,38 @@ api.interceptors.request.use(
       (config.headers as any).Authorization = `Bearer ${token}`;
     }
 
-    const activeBU = localStorage.getItem('active_bu_id');
-    if (activeBU) {
-      (config.headers as any)['x-business-unit-id'] = activeBU;
-    }
-
     return config;
   },
   (error) => Promise.reject(error),
 );
 
 api.interceptors.response.use(
-  (response) => response,
+  (response: AxiosResponse) => {
+    const notice = readNoticeHeader(response?.headers);
+    if (notice) emitContextNotice(notice);
+    return response;
+  },
   async (error: AxiosError) => {
     const originalRequest = (error.config || {}) as InternalAxiosRequestConfig & { _retry?: boolean };
     const status = error.response?.status;
-    normalizeErrorPayload(error.response?.data);
+    const payload: any = normalizeErrorPayload(error.response?.data);
+
+    if (status === 409 && payload?.errorCode === 'context_invalidated') {
+      const target = Array.isArray(payload.errorDetails) ? payload.errorDetails.find((d: any) => d?.target)?.target : undefined;
+      emitContextNotice({ code: 'context_invalidated', message: String(payload.error || ''), target: target || 'empresa' });
+      return Promise.reject(error);
+    }
+
+    if (status === 401 && payload?.errorCode === NO_COMPANY_AVAILABLE) {
+      setSessionExpiredMessage(String(payload.error || 'Não há empresa disponível para você. Entre em contato com o administrador.'));
+      clearLocalSession();
+      redirectToLogin();
+      return Promise.reject(error);
+    }
 
     if (status !== 401) {
+      const notice = readNoticeHeader(error.response?.headers);
+      if (notice) emitContextNotice(notice);
       return Promise.reject(error);
     }
 

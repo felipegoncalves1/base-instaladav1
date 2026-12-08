@@ -1,5 +1,5 @@
 import { Response } from 'express';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { OperationalScopeService } from '../../services/OperationalScopeService';
 import { FavoritesService } from '../../services/FavoritesService';
@@ -16,7 +16,7 @@ export class FavoritesController {
 
       sendSuccess(res, favorites, 'Favoritos listados.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao listar favoritos.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao listar favoritos.');
     }
   }
 
@@ -45,7 +45,7 @@ export class FavoritesController {
 
       sendSuccess(res, result, result.added ? 'Favorito adicionado.' : 'Favorito removido.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao alternar favorito.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao alternar favorito.');
     }
   }
 
@@ -57,7 +57,7 @@ export class FavoritesController {
       await FavoritesService.remove(userId, Number(id), userId, req.ip, req.get('user-agent'));
       sendSuccess(res, null, 'Favorito removido.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao remover favorito.', null, err.status || 500);
+      sendServiceError(res, err, 'Erro ao remover favorito.');
     }
   }
 }

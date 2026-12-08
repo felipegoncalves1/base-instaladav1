@@ -5,12 +5,44 @@ import { env } from '../../config/env';
 import { AuthService } from '../../services/AuthService';
 import { UserService } from '../../services/UserService';
 import { ApprovalService } from '../../services/ApprovalService';
-import { sendSuccess, sendError } from '../utils/response';
+import { sendSuccess, sendError, sendServiceError } from '../utils/response';
 import { AuthenticatedRequest } from '../middlewares/authMiddleware';
 import { AuditService } from '../../services/AuditService';
 import { LdapService } from '../../services/LdapService';
-import { SmtpService } from '../../services/SmtpService';
-import crypto from 'crypto';
+import { SmtpService, buildPasswordResetLink } from '../../services/SmtpService';
+import { PasswordChangeService, checkPasswordPolicy } from '../../services/PasswordChangeService';
+import { fieldError } from '../errors/AppError';
+import {
+  PASSWORD_RESET_TOKEN_TTL_HOURS,
+  expiresInHours,
+  generateOneTimeToken,
+  oneTimeTokenLookupValues,
+} from '../../utils/oneTimeToken';
+
+/** Erro interno: o token de redefinição foi gasto por outra requisição entre a conferência e a gravação. */
+const RESET_TOKEN_ALREADY_USED = 'RESET_TOKEN_ALREADY_USED';
+
+/**
+ * Resposta do check-ad: só o que as telas de cadastro (pública e do administrador) usam para
+ * preencher o formulário. Antes ia também UPN, DN, enabled/locked e aliases — dados do AD
+ * expostos a qualquer um (a rota é pública).
+ */
+export function buildCheckAdResponse(adUser: {
+  name?: string | null;
+  login?: string | null;
+  email?: string | null;
+  department?: string | null;
+  title?: string | null;
+}): { existsInAd: true; fullName: string; username: string; email: string; department: string; position: string } {
+  return {
+    existsInAd: true,
+    fullName: adUser.name || '',
+    username: adUser.login || '',
+    email: adUser.email || '',
+    department: adUser.department || '',
+    position: adUser.title || '',
+  };
+}
 
 export class AuthController {
   private static parseBusinessUnitId(rawValue: unknown): number | null {
@@ -56,6 +88,20 @@ export class AuthController {
 
       sendError(res, 'Resposta de autenticação inválida.', null, 500);
     } catch (err: any) {
+      // Senha provisória: login e senha conferem, mas a sessão só abre depois da troca
+      // (POST /auth/login/change-password). 409 sem tokens; a política vai nos detalhes.
+      if (AuthService.isPasswordChangeRequired(err)) {
+        const passwordPolicy = await PasswordChangeService.getPolicy();
+        sendError(
+          res,
+          err.message,
+          [{ code: 'PASSWORD_CHANGE_REQUIRED', passwordPolicy }],
+          409,
+          'PASSWORD_CHANGE_REQUIRED'
+        );
+        return;
+      }
+
       if (err?.isLdapFlowError) {
         const code = err.code || 'LDAP_OPERATION_ERROR';
         const stage = err.stage || 'connect';
@@ -76,6 +122,12 @@ export class AuthController {
           code,
           message: err.message || 'Erro na autenticação LDAP.'
         });
+        return;
+      }
+
+      // Login AD com dois cadastros possíveis: recusa com a mensagem clara (sem escolher conta).
+      if (AuthService.isAdAccountAmbiguous(err)) {
+        sendError(res, err.message, [], err.status, err.code);
         return;
       }
 
@@ -150,7 +202,7 @@ export class AuthController {
         return;
       }
 
-      sendError(res, err.message || 'Erro ao efetuar logout.');
+      sendServiceError(res, err, 'Erro ao efetuar logout.', 400);
     }
   }
 
@@ -188,9 +240,67 @@ export class AuthController {
         if (cfg) sessionInactivityMinutes = Math.max(5, Math.min(480, parseInt(cfg.config_value, 10) || 30));
       } catch {}
 
-      sendSuccess(res, { ...details, sessionInactivityMinutes }, 'Perfil carregado com sucesso.');
+      // Regras de senha para a janela "Alterar senha" (só contas locais têm senha aqui).
+      const passwordPolicy = details.isLocalAccount ? await PasswordChangeService.getPolicy() : null;
+
+      sendSuccess(res, { ...details, sessionInactivityMinutes, passwordPolicy }, 'Perfil carregado com sucesso.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao carregar perfil.');
+      sendServiceError(res, err, 'Erro ao carregar perfil.', 400);
+    }
+  }
+
+  /**
+   * PUT /auth/me/password — troca voluntária da senha da conta local logada.
+   * Corpo { currentPassword, newPassword }. Sucesso: { accessToken, refreshToken, expiresIn }
+   * (as outras sessões da conta são encerradas; quem trocou continua com o par novo).
+   * Erros por campo em error.details: [{ field: 'currentPassword' | 'newPassword', message }].
+   * Senha atual errada responde 400 (não 401, para não derrubar a sessão no navegador).
+   */
+  public static async changeOwnPassword(req: AuthenticatedRequest, res: Response): Promise<void> {
+    if (!req.user) {
+      sendError(res, 'Não autenticado.', null, 401, 'UNAUTHORIZED');
+      return;
+    }
+
+    try {
+      const result = await AuthService.changeOwnPassword(
+        req.user.id,
+        { currentPassword: req.body?.currentPassword, newPassword: req.body?.newPassword },
+        req.ip,
+        req.get('user-agent')
+      );
+      sendSuccess(res, {
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresIn: result.expiresIn
+      }, 'Senha alterada com sucesso.');
+    } catch (err: any) {
+      sendServiceError(res, err, 'Não foi possível alterar a senha.', 500);
+    }
+  }
+
+  /**
+   * POST /auth/login/change-password — troca obrigatória do primeiro acesso (pública).
+   * Corpo { login, currentPassword, newPassword }: confere login e senha provisória como o
+   * /auth/login e, se a conta estiver marcada, grava a nova senha e devolve a sessão no
+   * mesmo formato do /auth/login.
+   */
+  public static async completeRequiredPasswordChange(req: Request, res: Response): Promise<void> {
+    try {
+      const result = await AuthService.completeRequiredPasswordChange(
+        req.body?.login,
+        { currentPassword: req.body?.currentPassword, newPassword: req.body?.newPassword },
+        req.ip,
+        req.get('user-agent')
+      );
+      sendSuccess(res, {
+        accessToken: result.accessToken,
+        refreshToken: result.refreshToken,
+        expiresIn: result.expiresIn,
+        user: result.user
+      }, 'Nova senha definida. Login efetuado com sucesso.');
+    } catch (err: any) {
+      sendServiceError(res, err, 'Não foi possível definir a nova senha.', 500);
     }
   }
 
@@ -244,7 +354,7 @@ export class AuthController {
         return;
       }
 
-      sendError(res, err.message || 'Erro ao definir Business Unit ativa.');
+      sendServiceError(res, err, 'Erro ao definir Business Unit ativa.', 400);
     }
   }
 
@@ -277,39 +387,52 @@ export class AuthController {
         passwordHash = await bcrypt.hash(password, salt);
       }
 
-      const [userId] = await db('users').insert({
-        name,
-        email,
-        login,
-        password_hash: passwordHash,
-        auth_type,
-        status: 'PENDENTE',
-        position: position || null,
-        department: department || null
+      // Usuário, solicitação de aprovação + token e trilha numa transação: antes o usuário era
+      // gravado antes da solicitação e uma falha no meio deixava conta PENDENTE sem solicitação
+      // (sem link para aprovar) — e o login/e-mail ficava ocupado.
+      const { userId, approvalToken, requestId } = await db.transaction(async (trx) => {
+        const [newUserId] = await trx('users').insert({
+          name,
+          email,
+          login,
+          password_hash: passwordHash,
+          auth_type,
+          status: 'PENDENTE',
+          position: position || null,
+          department: department || null
+        });
+
+        const request = await ApprovalService.createRequestWith(trx, newUserId);
+
+        await AuditService.logWith(trx, {
+          actorUserId: null,
+          targetUserId: newUserId,
+          action: 'criacao_usuario',
+          entity: 'users',
+          recordId: newUserId,
+          result: 'SUCCESS',
+          ipAddress: req.ip,
+          userAgent: req.get('user-agent'),
+          oldValues: { endpoint: req.originalUrl, method: req.method },
+          newValues: { name, email, login, auth_type, status: 'PENDENTE', position, department }
+        });
+
+        return { userId: newUserId, approvalToken: request.token, requestId: request.requestId };
       });
 
-      const approvalToken = await ApprovalService.createRequest(userId);
+      // E-mail aos aprovadores só depois do commit (falha no envio não desfaz o cadastro).
+      await ApprovalService.notifyApprovers(userId, approvalToken, requestId);
 
-      await AuditService.log({
-        actorUserId: null,
-        targetUserId: userId,
-        action: 'criacao_usuario',
-        entity: 'users',
-        recordId: userId,
-        result: 'SUCCESS',
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        oldValues: { endpoint: req.originalUrl, method: req.method },
-        newValues: { name, email, login, auth_type, status: 'PENDENTE', position, department }
-      });
-
+      // SEGURANÇA: o token de aprovação só volta com EXPOSE_APPROVAL_TOKEN ligado (testes).
+      // Antes ia sempre: qualquer um se cadastrava e se aprovava (POST /approval/approve/:token
+      // é pública) com o perfil que quisesse, inclusive Administrador.
       sendSuccess(res, {
         userId,
-        approvalToken,
+        ...(env.security.exposeApprovalToken ? { approvalToken } : {}),
         message: 'Cadastro efetuado! Um link de ativação foi encaminhado para aprovação dos administradores.'
       }, 'Cadastro solicitado com sucesso.', 201);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao solicitar cadastro.');
+      sendServiceError(res, err, 'Erro ao solicitar cadastro.', 400);
     }
   }
 
@@ -361,23 +484,24 @@ export class AuthController {
           }
         });
 
-        sendError(res, 'Usuários de Active Directory devem gerenciar senhas no portal corporativo de TI da empresa.', null, 400);
+        // Mesma resposta do e-mail inexistente: não revelar que a conta é de rede (AD).
+        // Antes respondia 400 "Usuários de Active Directory devem..." só nesse caso.
+        sendSuccess(res, null, genericMessage);
         return;
       }
 
-      const token = crypto.randomUUID();
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + 1);
+      // O link leva o token; o banco guarda só o SHA-256 dele (uso único, 1 hora).
+      const { token, tokenHash } = generateOneTimeToken();
+      const expiresAt = expiresInHours(PASSWORD_RESET_TOKEN_TTL_HOURS);
 
       await db('password_reset_tokens').insert({
         user_id: user.id,
-        token,
+        token: tokenHash,
         expires_at: expiresAt
       });
 
-      // Attempt actual email delivery
-      const frontendUrl = env.app_frontend.url.replace(/\/$/, '');
-      const resetLink  = `${frontendUrl}/reset-password?token=${token}`;
+      // Link só a partir de FRONTEND_URL + token codificado.
+      const resetLink = buildPasswordResetLink(token);
 
       const emailResult = await SmtpService.sendPasswordResetEmail({
         userEmail: user.email,
@@ -407,91 +531,95 @@ export class AuthController {
 
       sendSuccess(res, null, genericMessage);
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao processar redefinição.');
+      sendServiceError(res, err, 'Erro ao processar redefinição.', 400);
     }
   }
 
+  /**
+   * POST /auth/reset-password — { token, new_password }.
+   * Token procurado pelo SHA-256 (linha antiga em texto puro vale até expirar); a nova senha
+   * segue a política da troca de senha (erro no campo `password`). Numa transação: gasta o
+   * token de forma atômica (UPDATE ... WHERE used_at IS NULL + linhas afetadas), grava a
+   * senha, zera must_change_password e encerra as sessões (refresh tokens) da conta.
+   */
   public static async resetPassword(req: Request, res: Response): Promise<void> {
-    const { token, new_password } = req.body;
+    const { token, new_password } = req.body ?? {};
+    const tokenValue = typeof token === 'string' ? token.trim() : '';
+    const newPassword = typeof new_password === 'string' ? new_password : '';
 
-    if (!token || !new_password) {
+    if (!tokenValue || !newPassword) {
       sendError(res, 'Token e nova senha são obrigatórios.', null, 400);
       return;
     }
 
+    const auditAttempt = (action: string, reason: string, tokenRecord?: { id: number; user_id: number }) =>
+      AuditService.log({
+        actorUserId: tokenRecord?.user_id ?? null,
+        targetUserId: tokenRecord?.user_id ?? null,
+        action,
+        entity: 'password_reset_tokens',
+        recordId: tokenRecord?.id ?? null,
+        result: 'ERROR',
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+        oldValues: {
+          endpoint: req.originalUrl,
+          method: req.method,
+          reason
+        }
+      });
+
     try {
-      const tokenRecord = await db('password_reset_tokens').where({ token }).first();
+      const tokenRecord = await db('password_reset_tokens')
+        .whereIn('token', oneTimeTokenLookupValues(tokenValue))
+        .first();
 
       if (!tokenRecord) {
-        await AuditService.log({
-          actorUserId: null,
-          action: 'redefinicao_senha_tentativa_invalida',
-          entity: 'password_reset_tokens',
-          result: 'ERROR',
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          oldValues: {
-            endpoint: req.originalUrl,
-            method: req.method,
-            reason: 'Token não localizado.'
-          }
-        });
+        await auditAttempt('redefinicao_senha_tentativa_invalida', 'Token não localizado.');
         sendError(res, 'Token inválido ou já utilizado.', null, 400);
         return;
       }
 
       if (tokenRecord.used_at !== null) {
-        await AuditService.log({
-          actorUserId: tokenRecord.user_id,
-          targetUserId: tokenRecord.user_id,
-          action: 'redefinicao_senha_tentativa_invalida',
-          entity: 'password_reset_tokens',
-          recordId: tokenRecord.id,
-          result: 'ERROR',
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          oldValues: {
-            endpoint: req.originalUrl,
-            method: req.method,
-            reason: 'Token já utilizado.'
-          }
-        });
+        await auditAttempt('redefinicao_senha_tentativa_invalida', 'Token já utilizado.', tokenRecord);
         sendError(res, 'Token inválido ou já utilizado.', null, 400);
         return;
       }
 
       if (new Date() > new Date(tokenRecord.expires_at)) {
-        await AuditService.log({
-          actorUserId: tokenRecord.user_id,
-          targetUserId: tokenRecord.user_id,
-          action: 'redefinicao_senha_tentativa_expirada',
-          entity: 'password_reset_tokens',
-          recordId: tokenRecord.id,
-          result: 'ERROR',
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
-          oldValues: {
-            endpoint: req.originalUrl,
-            method: req.method,
-            reason: 'Token expirado.'
-          }
-        });
+        await auditAttempt('redefinicao_senha_tentativa_expirada', 'Token expirado.', tokenRecord);
         sendError(res, 'Token expirado.', null, 400);
         return;
       }
 
-      const salt = await bcrypt.genSalt(12);
-      const newHash = await bcrypt.hash(new_password, salt);
+      // Mesma política da troca de senha (Configurações → Segurança). Antes aceitava até "1".
+      const policyMessage = checkPasswordPolicy(newPassword, await PasswordChangeService.getPolicy());
+      if (policyMessage) {
+        sendServiceError(res, fieldError('password', policyMessage, 400, 'PASSWORD_POLICY'), 'Erro ao redefinir senha.', 400);
+        return;
+      }
 
-      await db('users').where({ id: tokenRecord.user_id }).update({
-        password_hash: newHash
-      });
+      const newHash = await PasswordChangeService.hashPassword(newPassword);
 
-      await db('password_reset_tokens')
-        .where({ id: tokenRecord.id })
-        .update({ used_at: new Date() });
-
-      await db('refresh_tokens').where({ user_id: tokenRecord.user_id }).del();
+      let revokedSessions: number;
+      try {
+        revokedSessions = await db.transaction(async (trx: any) => {
+          const consumed = await trx('password_reset_tokens')
+            .where({ id: tokenRecord.id })
+            .whereNull('used_at')
+            .update({ used_at: new Date() });
+          if (Number(consumed) !== 1) {
+            throw Object.assign(new Error(RESET_TOKEN_ALREADY_USED), { code: RESET_TOKEN_ALREADY_USED });
+          }
+          return PasswordChangeService.storeNewPassword(trx, tokenRecord.user_id, newHash);
+        });
+      } catch (err: any) {
+        if (err?.code !== RESET_TOKEN_ALREADY_USED) throw err;
+        // Outra requisição com o mesmo token chegou antes: nada foi gravado aqui.
+        await auditAttempt('redefinicao_senha_tentativa_invalida', 'Token já utilizado.', tokenRecord);
+        sendError(res, 'Token inválido ou já utilizado.', null, 400);
+        return;
+      }
 
       await AuditService.log({
         actorUserId: tokenRecord.user_id,
@@ -502,12 +630,13 @@ export class AuthController {
         result: 'SUCCESS',
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
-        oldValues: { endpoint: req.originalUrl, method: req.method }
+        oldValues: { endpoint: req.originalUrl, method: req.method },
+        newValues: { must_change_password: false, sessoes_encerradas: revokedSessions }
       });
 
       sendSuccess(res, null, 'Senha redefinida com sucesso!');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao redefinir senha.');
+      sendServiceError(res, err, 'Erro ao redefinir senha.', 400);
     }
   }
 
@@ -594,24 +723,10 @@ export class AuthController {
         return;
       }
 
-      sendSuccess(res, {
-        existsInAd: true,
-        fullName: adUser.name || '',
-        username: adUser.login || '',
-        email: adUser.email || '',
-        department: adUser.department || '',
-        position: adUser.title || '',
-        userPrincipalName: adUser.userPrincipalName || null,
-        distinguishedName: adUser.dn || null,
-        enabled: Boolean(adUser.enabled ?? true),
-        locked: Boolean(adUser.locked),
-        authType: 'ad',
-        name: adUser.name || '',
-        login: adUser.login || '',
-        title: adUser.title || ''
-      }, 'Usuário localizado no AD.');
+      // Só o que o formulário de cadastro usa (rota pública).
+      sendSuccess(res, buildCheckAdResponse(adUser), 'Usuário localizado no AD.');
     } catch (err: any) {
-      sendError(res, err.message || 'Erro ao consultar AD.');
+      sendServiceError(res, err, 'Erro ao consultar AD.', 400);
     }
   }
 }

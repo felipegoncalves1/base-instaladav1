@@ -77,7 +77,7 @@ Retorna lista compacta para SearchableSelect no frontend.
 ## Permissões
 
 Módulo: `filiais`  
-Seed: `backend/seeds/permissions/filiais_permissions.ts` (incluído no seed de permissões v2)
+Catálogo: o módulo veio na carga do banco do Node e a migration `B02_Filiais` do .NET o garante (ADR-029)
 
 | Perfil          | read | create | update | delete |
 |-----------------|------|--------|--------|--------|

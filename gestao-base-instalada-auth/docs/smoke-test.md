@@ -1,10 +1,11 @@
 # Smoke Test — Fluxo Completo de Homologação
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** roteiro manual de antes das histórias. Algumas telas mudaram (Localidades viraram Clientes (loja) e Vínculos de Clientes no B08; Empresa no lugar de BU no B01; contexto da empresa e do Projeto no B04); siga o fluxo pela tela atual. A conferência automática de um ambiente no ar é o [teste de fumaça](smoke-homologacao.md). Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../backend-dotnet/docs/mapa-node-dotnet.md).
+
 ## Pré-requisitos
 
-- Banco migrado e seed `00_system_seed.ts` aplicado
-- Backend rodando (`npm --prefix backend run dev`)
-- Frontend rodando (`npm --prefix frontend dev`)
+- Banco `baseinstalada_dev` migrado (`dotnet ef database update`, ver `backend-dotnet/README.md`)
+- Backend .NET e front rodando: `npm run dev:all` na raiz (configuração: [configuracao-env.md](configuracao-env.md))
 - Acesso ao email de aprovação (ou desabilitar aprovação em dev)
 
 ---

@@ -78,7 +78,7 @@ export const SkeletonUserAccessCard: React.FC<{ animation?: SkeletonAnimation }>
     <div className="space-y-2">
       <Skeleton variant="text" width="30%" height="10px" animation={animation} />
       {[1, 2, 3].map(i => (
-        <div key={i} className="flex items-center gap-3 p-3 bg-[#f8fafc] rounded-lg border border-slate-100">
+        <div key={i} className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-100">
           <Skeleton variant="rounded" width={16} height={16} animation={animation} />
           <div className="flex-1 space-y-1">
             <Skeleton variant="text" width="25%" height="9px"  animation={animation} />
@@ -92,7 +92,7 @@ export const SkeletonUserAccessCard: React.FC<{ animation?: SkeletonAnimation }>
     <div className="space-y-2">
       <Skeleton variant="text" width="35%" height="10px" animation={animation} />
       {[1, 2].map(i => (
-        <div key={i} className="flex items-center justify-between p-3 bg-[#f8fafc] rounded-lg border border-slate-100">
+        <div key={i} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-100">
           <div className="flex items-center gap-2.5">
             <Skeleton variant="rounded" width={16} height={16} animation={animation} />
             <div className="space-y-1">

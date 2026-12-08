@@ -20,6 +20,8 @@ import { WebhookDispatcherWorker } from '../src/services/WebhookDispatcherWorker
 const TEST_BU_ID   = 7234;              // ALMAQ — existente no dev
 const TEST_SECRET  = 'e2e-test-secret-almaq-2026';
 const MOCK_PORT    = 4000;
+// Destino em localhost: a API precisa rodar com WEBHOOK_ALLOW_PRIVATE_TARGETS=true (ou "127.0.0.1, ::1" em
+// WEBHOOK_ALLOWED_TARGET_NETWORKS) — desde a etapa 9b loopback/redes privadas são bloqueados por padrão.
 const TARGET_URL   = `http://localhost:${MOCK_PORT}/webhook/test`;
 const EVENT_TYPE   = 'ciclo.criado';
 
@@ -490,7 +492,8 @@ async function main() {
 
     separator('9. Cenários de resposta HTTP (cobertura por testes unitários)');
     console.log('  Os cenários abaixo são verificados por webhook-retry.test.ts:');
-    console.log('  [INFO] 202 / 409  → isSuccess() → DELIVERED                     (testado em unit tests)');
+    console.log('  [INFO] 2xx / 409  → isSuccess() → DELIVERED                     (testado em unit tests)');
+    console.log('  [INFO] 3xx         → redirecionamento não seguido → nova tentativa (etapa9b-correcoes.test.ts)');
     console.log('  [INFO] 400/401/403/422 → isDefinitiveFailure() → FAILED          (testado em unit tests)');
     console.log('  [INFO] 500 / null  → shouldRetry() → RETRY_SCHEDULED             (testado em unit tests)');
     console.log('  [INFO] 429 + Retry-After → nextRetryAt() usa header              (testado em unit tests)');

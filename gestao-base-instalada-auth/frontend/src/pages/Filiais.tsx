@@ -1,17 +1,49 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Pencil, Trash2, Search, Building2 } from 'lucide-react';
-import { Pagination } from '../components/ui/Pagination';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Ban, Building2, Pencil, Plus, RotateCcw, Search } from 'lucide-react';
+import { z } from 'zod';
 import { useAuth } from '../context/AuthContext';
 import { FavoritePageButton } from '../components/FavoritePageButton';
-import { Toast } from '../components/ui/Toast';
 import { AppDrawer } from '../components/AppDrawer';
-import { ConfirmDialog as AppConfirmDialog } from '../components/ConfirmDialog';
-import type { ToastType } from '../components/ui/Toast';
-import { SkeletonTable } from '../components/ui/SkeletonTable';
+import { AppModal } from '../components/AppModal';
 import { SearchableSelect } from '../components/SearchableSelect';
-import { filiaisService, type Filial, type FilialPayload } from '../services/filiaisService';
+import {
+  Button,
+  DataTable,
+  DialogCancelButton,
+  EmptyState,
+  ErrorState,
+  Field,
+  Form,
+  FormAlert,
+  FormErrorSummary,
+  FormField,
+  FormRootError,
+  IconButton,
+  Input,
+  PageHeader,
+  Pagination,
+  Select,
+  StatusBadge,
+  Textarea,
+  notify,
+  useZodForm,
+  type DataTableColumn,
+  applyApiErrors,
+} from '../components/ui';
+import { filiaisService, type Filial, type FilialPayload, type FilialUsoCiclo } from '../services/filiaisService';
+import { formatCNPJ, pluralize } from '../utils/format';
+import { isCNPJFormat, maskCNPJ, normalizeCNPJ } from '../utils/masks';
+import { statusLabel, statusOptions } from '../utils/statusRegistry';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { HistorySection } from '../components/HistoryTimeline';
+import { HISTORY_FIELD_LABELS, historyFormatter } from '../components/historyLabels';
+import { offerReloadOnConflict, useRecordVersion } from '../hooks/useRecordVersion';
 
-type ToastVariant = ToastType['type'];
+// ─── Filiais (bloco B02 — FIL-01) ─────────────────────────────────────────────
+// Cadastro no modelo do Novo OE: Código da Filial no ERP (único na empresa, sem
+// diferenciar maiúsculas, inclusive entre inativas), Descrição e os campos
+// fiscais. A situação muda só por "Inativar" (permissão excluir) e "Reativar"
+// (permissão alterar), com justificativa; não há exclusão.
 
 function useModulePermission(mod: string) {
   const { permissions } = useAuth();
@@ -20,16 +52,30 @@ function useModulePermission(mod: string) {
 }
 
 const ESTADOS_BR = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+const ESTADO_OPTIONS = ESTADOS_BR.map(uf => ({ value: uf, label: uf }));
+const STATUS_OPTIONS = statusOptions('filial', ['ATIVO', 'INATIVO']);
+const PAGE_SIZE = 15;
 
-interface FormState {
-  codigo: string; nome: string; codigo_terceiros: string; cnpj: string;
-  inscricao_estadual: string; cidade: string; estado: string; status: string;
-}
+const obrigatorio = (campo: string) => `O campo ${campo} é obrigatório.`;
+const maximo = (campo: string, n: number) => `O campo ${campo} permite no máximo ${n} caracteres.`;
 
-const emptyForm: FormState = {
-  codigo: '', nome: '', codigo_terceiros: '', cnpj: '',
-  inscricao_estadual: '', cidade: '', estado: '', status: 'ATIVO',
+const filialSchema = z.object({
+  codigo: z.string().trim().min(1, obrigatorio('Código da Filial no ERP')).max(30, maximo('Código da Filial no ERP', 30)),
+  nome: z.string().trim().min(1, obrigatorio('Descrição')).max(120, maximo('Descrição', 120)),
+  codigo_terceiros: z.string().trim().max(100, maximo('Código de Terceiros', 100)),
+  cnpj: z.string().refine(v => !normalizeCNPJ(v) || isCNPJFormat(v), 'O CNPJ informado é inválido.'),
+  inscricao_estadual: z.string().trim().max(50, maximo('Inscrição Estadual', 50)),
+  cidade: z.string().trim().max(100, maximo('Cidade', 100)),
+  estado: z.string().refine(v => !v || ESTADOS_BR.includes(v), 'O campo UF deve ser uma unidade federativa válida.'),
+});
+
+type FormValues = z.input<typeof filialSchema>;
+
+const emptyForm: FormValues = {
+  codigo: '', codigo_terceiros: '', nome: '', cnpj: '', inscricao_estadual: '', cidade: '', estado: '',
 };
+
+type SituacaoAcao = 'inativar' | 'reativar';
 
 export const Filiais: React.FC = () => {
   const { activeBU } = useAuth();
@@ -38,392 +84,474 @@ export const Filiais: React.FC = () => {
   const [items, setItems]   = useState<Filial[]>([]);
   const [total, setTotal]   = useState(0);
   const [page, setPage]     = useState(1);
-  const pageSize = 15;
   const [loading, setLoading] = useState(false);
   const [error, setError]   = useState<string | null>(null);
 
-  // Filters
-  const [search, setSearch]       = useState('');
+  // Filtros (busca aplicada sozinha, com debounce — UX-031)
+  const [search, setSearch]             = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterEstado, setFilterEstado] = useState('');
+  const debouncedSearch = useDebouncedValue(search.trim());
 
-  // Form
+  // Formulário
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editingId, setEditingId]   = useState<number | null>(null);
-  const [form, setForm]             = useState<FormState>(emptyForm);
-  const [saving, setSaving]         = useState(false);
-  const [formError, setFormError]   = useState<string | null>(null);
+  const [editing, setEditing]       = useState<Filial | null>(null);
+  const [historyKey, setHistoryKey] = useState(0);
+  const recordVersion = useRecordVersion();
+  const form = useZodForm(filialSchema, { defaultValues: emptyForm });
 
-  // Delete
-  const [confirmOpen, setConfirmOpen]   = useState(false);
-  const [deletingId, setDeletingId]     = useState<number | null>(null);
-  const [deletingNome, setDeletingNome] = useState('');
-  const [deleting, setDeleting]         = useState(false);
+  // Inativação e reativação
+  const [situacao, setSituacao] = useState<{ filial: Filial; acao: SituacaoAcao } | null>(null);
 
-  // Toast
-  const [toasts, setToasts] = useState<ToastType[]>([]);
-  const addToast = useCallback((type: ToastVariant, message: string) => {
-    const id = `${Date.now()}-${Math.random()}`;
-    setToasts(prev => [...prev, { id, type, message }]);
-  }, []);
-  const removeToast = useCallback((id: string) => setToasts(prev => prev.filter(t => t.id !== id)), []);
-  const showToast = (message: string, type: ToastVariant = 'success') => addToast(type, message);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const requestRef = useRef(0);
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-
-  const load = useCallback(async (p = page) => {
+  const load = useCallback(async () => {
     if (!activeBU) return;
+    const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await filiaisService.list({
-        page: p, pageSize, search: search || undefined,
+        page, pageSize: PAGE_SIZE, search: debouncedSearch || undefined,
         status: filterStatus || undefined, estado: filterEstado || undefined,
       });
+      if (requestId !== requestRef.current) return;
       setItems(res.data.data.data);
       setTotal(res.data.data.total);
     } catch (err: any) {
-      setError(err?.response?.data?.error || 'Erro ao carregar filiais.');
+      if (requestId !== requestRef.current) return;
+      setError(err?.response?.data?.error || 'Verifique sua conexão e tente novamente.');
     } finally {
-      setLoading(false);
+      if (requestId === requestRef.current) setLoading(false);
     }
-  }, [activeBU, page, search, filterStatus, filterEstado]);
+  }, [activeBU, page, debouncedSearch, filterStatus, filterEstado]);
 
-  useEffect(() => { setPage(1); }, [search, filterStatus, filterEstado]);
-  useEffect(() => { load(page); }, [page, activeBU]);
+  // Filtro alterado → volta à página 1 antes de consultar (evita consulta dupla).
+  const filterKey = JSON.stringify([activeBU?.business_unit_id, debouncedSearch, filterStatus, filterEstado]);
+  const lastFilterKey = useRef(filterKey);
+  useEffect(() => {
+    if (lastFilterKey.current !== filterKey) {
+      lastFilterKey.current = filterKey;
+      if (page !== 1) { setPage(1); return; }
+    }
+    load();
+  }, [filterKey, page, load]);
 
-  const handleSearch = (e: React.FormEvent) => { e.preventDefault(); load(1); };
+  const hasFilters = !!(search || filterStatus || filterEstado);
+  const clearFilters = () => { setSearch(''); setFilterStatus(''); setFilterEstado(''); };
 
   const openCreate = () => {
-    setEditingId(null);
-    setForm(emptyForm);
-    setFormError(null);
+    setEditing(null);
+    form.reset(emptyForm);
     setDrawerOpen(true);
   };
 
   const openEdit = (item: Filial) => {
-    setEditingId(item.id);
-    setForm({
+    setEditing(item);
+    recordVersion.remember(item);
+    form.reset({
       codigo: item.codigo, nome: item.nome,
       codigo_terceiros: item.codigo_terceiros ?? '',
-      cnpj: item.cnpj ?? '',
+      cnpj: item.cnpj ? maskCNPJ(item.cnpj) : '',
       inscricao_estadual: item.inscricao_estadual ?? '',
       cidade: item.cidade ?? '',
       estado: item.estado ?? '',
-      status: item.status,
     });
-    setFormError(null);
     setDrawerOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setFormError(null);
+  const handleSave = async (values: FormValues) => {
+    const payload: FilialPayload = {
+      codigo: values.codigo.trim(),
+      nome: values.nome.trim(),
+      codigo_terceiros: values.codigo_terceiros.trim() || null,
+      cnpj: normalizeCNPJ(values.cnpj) || null,
+      inscricao_estadual: values.inscricao_estadual.trim() || null,
+      cidade: values.cidade.trim() || null,
+      estado: values.estado || null,
+    };
     try {
-      const payload: FilialPayload = {
-        codigo: form.codigo.trim(),
-        nome: form.nome.trim(),
-        codigo_terceiros: form.codigo_terceiros.trim() || null,
-        cnpj: form.cnpj.trim() || null,
-        inscricao_estadual: form.inscricao_estadual.trim() || null,
-        cidade: form.cidade.trim() || null,
-        estado: form.estado || null,
-        status: form.status,
-      };
-      if (editingId) {
-        await filiaisService.update(editingId, payload);
-        showToast('Filial atualizada com sucesso.');
+      if (editing) {
+        await filiaisService.update(editing.id, { ...payload, ...recordVersion.payload() });
+        notify.success('Filial atualizada com sucesso.');
       } else {
         await filiaisService.create(payload);
-        showToast('Filial criada com sucesso.');
+        notify.success('Filial criada com sucesso.');
       }
       setDrawerOpen(false);
-      load(1);
+      if (page !== 1) setPage(1); else load();
     } catch (err: any) {
-      setFormError(err?.response?.data?.error || 'Erro ao salvar filial.');
-    } finally {
-      setSaving(false);
+      const apiError = applyApiErrors(form, err, 'Erro ao salvar filial.');
+      if (editing) {
+        const id = editing.id;
+        offerReloadOnConflict(apiError, () => void filiaisService.getById(id).then(res => openEdit(res.data?.data as Filial)));
+      }
     }
   };
 
-  const openDelete = (item: Filial) => {
-    setDeletingId(item.id);
-    setDeletingNome(item.nome);
-    setConfirmOpen(true);
-  };
-
-  const handleDelete = async () => {
-    if (!deletingId) return;
-    setDeleting(true);
-    try {
-      await filiaisService.remove(deletingId);
-      showToast('Filial removida com sucesso.');
-      setConfirmOpen(false);
-      load(page > 1 && items.length === 1 ? page - 1 : page);
-    } catch (err: any) {
-      showToast(err?.response?.data?.error || 'Erro ao remover filial.', 'error');
-      setConfirmOpen(false);
-    } finally {
-      setDeleting(false);
+  const afterSituacao = (filial: Filial) => {
+    setSituacao(null);
+    if (editing && editing.id === filial.id) {
+      setEditing(filial);
+      recordVersion.remember(filial);
+      setHistoryKey(k => k + 1);
     }
+    load();
   };
 
-  const statusBadge = (s: string) => s === 'ATIVO'
-    ? <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">Ativo</span>
-    : <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">Inativo</span>;
+  const canInativar = (item: Filial) => perm.canDelete && item.status === 'ATIVO';
+  const canReativar = (item: Filial) => perm.canUpdate && item.status === 'INATIVO';
+  const showActions = perm.canUpdate || perm.canDelete;
+
+  const columns: DataTableColumn<Filial>[] = [
+    { id: 'codigo', header: 'Código da Filial no ERP', cell: item => <span className="font-mono font-semibold text-slate-900">{item.codigo}</span> },
+    { id: 'nome', header: 'Descrição', cell: item => <span className="font-medium text-slate-900">{item.nome}</span> },
+    { id: 'cnpj', header: 'CNPJ', cell: item => <span className="whitespace-nowrap tabular-nums text-slate-700">{formatCNPJ(item.cnpj)}</span> },
+    {
+      id: 'cidade',
+      header: 'Cidade/UF',
+      cell: item => <span className="text-slate-700">{item.cidade ? `${item.cidade}${item.estado ? `/${item.estado}` : ''}` : '—'}</span>,
+    },
+    { id: 'terceiros', header: 'Código de Terceiros', cell: item => <span className="text-slate-700">{item.codigo_terceiros ?? '—'}</span> },
+    { id: 'status', header: 'Situação', cell: item => <StatusBadge domain="filial" status={item.status} /> },
+  ];
+  if (showActions) {
+    columns.push({
+      id: 'acoes',
+      header: 'Ações',
+      actions: true,
+      cell: item => (
+        <>
+          {perm.canUpdate && (
+            <IconButton label={`Editar filial ${item.nome}`} icon={<Pencil />} onClick={() => openEdit(item)} />
+          )}
+          {canInativar(item) && (
+            <IconButton
+              label={`Inativar filial ${item.nome}`}
+              icon={<Ban />}
+              className="ml-2"
+              onClick={() => setSituacao({ filial: item, acao: 'inativar' })}
+            />
+          )}
+          {canReativar(item) && (
+            <IconButton
+              label={`Reativar filial ${item.nome}`}
+              icon={<RotateCcw />}
+              className="ml-2"
+              onClick={() => setSituacao({ filial: item, acao: 'reativar' })}
+            />
+          )}
+        </>
+      ),
+    });
+  }
+
+  const header = (
+    <PageHeader
+      title="Filiais"
+      description="Cadastro de filiais da empresa pelo código da filial no ERP, com os dados fiscais usados nas NFs dos ciclos."
+      meta={<FavoritePageButton moduleName="filiais" favoriteKey="filiais" label="Filiais" route="/cadastros/filiais" icon="building-2" />}
+      actions={perm.canCreate && activeBU ? (
+        <Button leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />} onClick={openCreate}>Nova filial</Button>
+      ) : undefined}
+    />
+  );
+
+  if (!activeBU) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <EmptyState
+          title="Nenhuma empresa ativa"
+          description="Selecione a empresa no menu superior para acessar as filiais."
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col h-full min-h-0">
-      {toasts.map(t => <Toast key={t.id} toast={t} onClose={removeToast} />)}
+    <div className="space-y-5">
+      {header}
 
-      {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-white flex-shrink-0">
-        <div className="flex items-center gap-3">
-          <Building2 className="w-6 h-6 text-primary" />
-          <div>
-            <h1 className="text-xl font-bold text-foreground">Filiais</h1>
-            <p className="text-xs text-muted-foreground">Cadastro de filiais de saída para emissão fiscal</p>
-          </div>
-          <FavoritePageButton moduleName="filiais" favoriteKey="filiais" label="Filiais" route="/cadastros/filiais" icon="building-2" />
-        </div>
-        {perm.canCreate && (
-          <button
-            onClick={openCreate}
-            className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
-          >
-            <Plus className="w-4 h-4" /> Nova Filial
-          </button>
-        )}
-      </div>
-
-      {/* Filters */}
-      <div className="px-6 py-3 border-b border-border bg-white flex-shrink-0">
-        <form onSubmit={handleSearch} className="flex flex-wrap gap-3 items-end">
-          <div className="flex-1 min-w-[200px]">
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Buscar</label>
+      {/* Filtros */}
+      <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="Buscar filiais" hideLabel className="sm:col-span-2">
+          {p => (
             <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 w-4 h-4 text-muted-foreground" />
-              <input
-                type="text"
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+              <Input
+                {...p}
+                type="search"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Código, nome, CNPJ, cidade..."
-                className="w-full pl-8 pr-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
+                placeholder="Código, descrição, CNPJ, cidade..."
+                className="pl-9"
               />
             </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Status</label>
-            <select
-              value={filterStatus}
-              onChange={e => setFilterStatus(e.target.value)}
-              className="text-sm border border-border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/30"
-            >
-              <option value="">Todos</option>
-              <option value="ATIVO">Ativo</option>
-              <option value="INATIVO">Inativo</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-muted-foreground mb-1">Estado</label>
-            <SearchableSelect
-              value={filterEstado} onChange={setFilterEstado}
-              options={ESTADOS_BR.map(uf => ({ value: uf, label: uf }))}
-              placeholder="Todos" emptyLabel="Todos"
-            />
-          </div>
-          <button type="submit" className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition">
-            <Search className="w-4 h-4" /> Buscar
-          </button>
-        </form>
+          )}
+        </Field>
+        <Field label="Situação">
+          <Select
+            value={filterStatus}
+            onChange={e => setFilterStatus(e.target.value)}
+            placeholder="Todas as situações"
+            options={STATUS_OPTIONS}
+          />
+        </Field>
+        <Field label="UF">
+          <SearchableSelect
+            value={filterEstado}
+            onChange={setFilterEstado}
+            options={ESTADO_OPTIONS}
+            placeholder="Todas as UFs"
+            emptyLabel="Todas as UFs"
+          />
+        </Field>
       </div>
 
-      {/* Table */}
-      <div className="flex-1 overflow-auto px-6 py-4 min-h-0">
-        {loading ? (
-          <SkeletonTable rows={8} columns={6} />
-        ) : error ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border border-border bg-white shadow-sm">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border bg-slate-50">
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">Código</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">Nome</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">CNPJ</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">Cidade/UF</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">Cód. Terceiros</th>
-                  <th className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">Status</th>
-                  {(perm.canUpdate || perm.canDelete) && (
-                    <th className="px-4 py-3 text-right text-xs font-semibold text-muted-foreground uppercase tracking-wide">Ações</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {items.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-sm text-muted-foreground">
-                      Nenhuma filial encontrada.
-                    </td>
-                  </tr>
-                ) : items.map((item, idx) => (
-                  <tr key={item.id} className={`border-b border-border last:border-0 ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'} hover:bg-primary/5 transition`}>
-                    <td className="px-4 py-3 font-mono text-sm font-semibold text-foreground">{item.codigo}</td>
-                    <td className="px-4 py-3 font-medium text-foreground">{item.nome}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{item.cnpj ?? '—'}</td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {item.cidade ? `${item.cidade}${item.estado ? `/${item.estado}` : ''}` : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{item.codigo_terceiros ?? '—'}</td>
-                    <td className="px-4 py-3">{statusBadge(item.status)}</td>
-                    {(perm.canUpdate || perm.canDelete) && (
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {perm.canUpdate && (
-                            <button onClick={() => openEdit(item)} title="Editar"
-                              className="p-1.5 rounded-lg hover:bg-primary/10 text-muted-foreground hover:text-primary transition">
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                          )}
-                          {perm.canDelete && (
-                            <button onClick={() => openDelete(item)} title="Remover"
-                              className="p-1.5 rounded-lg hover:bg-red-50 text-muted-foreground hover:text-red-600 transition">
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* Pagination */}
-      {!loading && total > 0 && (
-        <div className="px-6 py-3 border-t border-border bg-white flex-shrink-0">
-          <Pagination page={page} totalPages={totalPages} total={total} pageSize={pageSize} onPageChange={setPage} showGoTo />
+      {/* Lista */}
+      {error ? (
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <ErrorState title="Não foi possível carregar filiais." description={error} onRetry={load} retrying={loading} />
         </div>
+      ) : (
+        <DataTable
+          caption="Lista de filiais"
+          tableKey="filiais"
+          data={items}
+          columns={columns}
+          getRowId={item => String(item.id)}
+          onRowClick={perm.canUpdate ? openEdit : undefined}
+          rowLabel={item => `Editar filial ${item.nome}`}
+          loading={loading && items.length === 0}
+          busy={loading && items.length > 0}
+          emptyState={
+            <EmptyState
+              icon={<Building2 className="h-6 w-6" />}
+              title="Nenhuma filial encontrada."
+              description={hasFilters ? 'Tente ajustar ou limpar os filtros.' : undefined}
+              action={hasFilters ? <Button variant="secondary" onClick={clearFilters}>Limpar filtros</Button> : undefined}
+            />
+          }
+        />
       )}
 
-      {/* Form Drawer */}
+      {/* Uma página só: o Pagination não aparece, então a contagem fica aqui. */}
+      {!error && total > 0 && totalPages <= 1 && total <= PAGE_SIZE && (
+        <p data-testid="pagination-info" role="status" className="text-xs text-slate-600">
+          {pluralize(total, 'filial', 'filiais')}
+        </p>
+      )}
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        pageSize={PAGE_SIZE}
+        onPageChange={setPage}
+        showGoTo
+        itemLabel={{ singular: 'filial', plural: 'filiais' }}
+      />
+
+      {/* Drawer de criação/edição (sem o campo Situação: muda só por Inativar/Reativar) */}
       <AppDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title={editingId ? 'Editar Filial' : 'Nova Filial'}
+        title={editing ? 'Editar filial' : 'Nova filial'}
+        description={editing ? `Situação: ${statusLabel('filial', editing.status)}` : 'A filial é cadastrada como Ativa na empresa ativa.'}
         size="md"
+        isDirty={form.formState.isDirty}
+        footer={
+          <>
+            <DialogCancelButton />
+            <Button type="submit" form="form-filial" loading={form.formState.isSubmitting} loadingText="Salvando...">
+              {editing ? 'Salvar alterações' : 'Criar filial'}
+            </Button>
+          </>
+        }
       >
-        <form onSubmit={handleSave} className="flex flex-col gap-4">
-          {formError && (
-            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{formError}</div>
-          )}
+        <Form form={form} onSubmit={handleSave} id="form-filial" className="flex flex-col gap-4">
+          <FormErrorSummary />
+          <FormRootError />
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1">Código *</label>
-              <input
-                required value={form.codigo} onChange={e => setForm(f => ({ ...f, codigo: e.target.value }))}
-                maxLength={50} placeholder="Ex: SP01"
-                className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1">Cód. Terceiros</label>
-              <input
-                value={form.codigo_terceiros} onChange={e => setForm(f => ({ ...f, codigo_terceiros: e.target.value }))}
-                maxLength={100} placeholder="Código no sistema legado"
-                className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField name="codigo" label="Código da Filial no ERP" required>
+              {f => <Input {...f} maxLength={30} placeholder="Ex.: SP01" />}
+            </FormField>
+            <FormField name="codigo_terceiros" label="Código de Terceiros">
+              {f => <Input {...f} maxLength={100} placeholder="Código no sistema legado" />}
+            </FormField>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1">Nome *</label>
-            <input
-              required value={form.nome} onChange={e => setForm(f => ({ ...f, nome: e.target.value }))}
-              maxLength={200} placeholder="Nome completo da filial"
-              className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-            />
+          <FormField name="nome" label="Descrição" required>
+            {f => <Input {...f} maxLength={120} placeholder="Descrição da filial" />}
+          </FormField>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField name="cnpj" label="CNPJ" description="Aceita o formato alfanumérico (letras nas 12 primeiras posições).">
+              {f => (
+                <Input
+                  {...f}
+                  onChange={e => f.onChange(maskCNPJ(e.target.value))}
+                  maxLength={18}
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  placeholder="00.000.000/0000-00"
+                />
+              )}
+            </FormField>
+            <FormField name="inscricao_estadual" label="Inscrição Estadual">
+              {f => <Input {...f} maxLength={50} />}
+            </FormField>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1">CNPJ</label>
-              <input
-                value={form.cnpj} onChange={e => setForm(f => ({ ...f, cnpj: e.target.value }))}
-                maxLength={20} placeholder="00.000.000/0000-00"
-                className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1">Inscrição Estadual</label>
-              <input
-                value={form.inscricao_estadual} onChange={e => setForm(f => ({ ...f, inscricao_estadual: e.target.value }))}
-                maxLength={50}
-                className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <FormField name="cidade" label="Cidade">
+              {f => <Input {...f} maxLength={100} />}
+            </FormField>
+            <FormField name="estado" label="UF">
+              {f => (
+                <SearchableSelect
+                  portal
+                  ref={f.ref}
+                  value={f.value}
+                  onChange={f.onChange}
+                  onBlur={f.onBlur}
+                  options={ESTADO_OPTIONS}
+                  placeholder="Selecione a UF"
+                />
+              )}
+            </FormField>
           </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1">Cidade</label>
-              <input
-                value={form.cidade} onChange={e => setForm(f => ({ ...f, cidade: e.target.value }))}
-                maxLength={100}
-                className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1">Estado (UF)</label>
-              <SearchableSelect
-                value={form.estado} onChange={v => setForm(f => ({ ...f, estado: v }))}
-                options={ESTADOS_BR.map(uf => ({ value: uf, label: uf }))}
-                placeholder="—"
-              />
-            </div>
+        </Form>
+        {editing && (canInativar(editing) || canReativar(editing)) && (
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-200 pt-4">
+            {canInativar(editing) && (
+              <Button variant="secondary" leftIcon={<Ban className="h-4 w-4" aria-hidden="true" />}
+                onClick={() => setSituacao({ filial: editing, acao: 'inativar' })}>
+                Inativar filial
+              </Button>
+            )}
+            {canReativar(editing) && (
+              <Button variant="secondary" leftIcon={<RotateCcw className="h-4 w-4" aria-hidden="true" />}
+                onClick={() => setSituacao({ filial: editing, acao: 'reativar' })}>
+                Reativar filial
+              </Button>
+            )}
           </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-muted-foreground mb-1">Status</label>
-            <select
-              value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
-            >
-              <option value="ATIVO">Ativo</option>
-              <option value="INATIVO">Inativo</option>
-            </select>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={() => setDrawerOpen(false)}
-              className="px-4 py-2 text-sm font-semibold text-muted-foreground hover:text-foreground transition">
-              Cancelar
-            </button>
-            <button type="submit" disabled={saving}
-              className="flex items-center gap-2 rounded-lg bg-primary px-5 py-2 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60 transition">
-              {saving ? 'Salvando...' : editingId ? 'Salvar alterações' : 'Criar filial'}
-            </button>
-          </div>
-        </form>
+        )}
+        {editing && (
+          <HistorySection
+            key={historyKey}
+            resource="filiais"
+            recordId={editing.id}
+            fieldLabels={HISTORY_FIELD_LABELS.filiais}
+            formatValue={historyFormatter('filiais')}
+          />
+        )}
       </AppDrawer>
 
-      {/* Delete Confirm */}
-      <AppConfirmDialog
-        open={confirmOpen}
-        title="Remover Filial"
-        message={`Deseja inativar a filial "${deletingNome}"? Ela não aparecerá mais nas seleções de novas notas, mas continuará preservada no histórico dos ciclos.`}
-        confirmLabel="Inativar"
-        onConfirm={handleDelete}
-        onCancel={() => setConfirmOpen(false)}
-        loading={deleting}
-        variant="danger"
-      />
+      {situacao && (
+        <FilialSituacaoModal
+          filial={situacao.filial}
+          acao={situacao.acao}
+          onClose={() => setSituacao(null)}
+          onChanged={afterSituacao}
+        />
+      )}
     </div>
+  );
+};
+
+// ─── Inativar / Reativar (com confirmação e justificativa) ────────────────────
+
+const situacaoSchema = z.object({
+  justificativa: z.string().trim().min(1, 'Informe a justificativa.').max(1000, maximo('Justificativa', 1000)),
+});
+
+const USO_LABEL: Record<FilialUsoCiclo['uso'], string> = {
+  NF_ENVIO: 'filial de saída da NF de Envio',
+  NF_DEVOLUCAO: 'filial de entrada da NF de devolução',
+  NF_ENVIO_E_DEVOLUCAO: 'NF de Envio e NF de devolução',
+};
+
+export const FilialSituacaoModal: React.FC<{
+  filial: Filial;
+  acao: SituacaoAcao;
+  onClose: () => void;
+  onChanged: (filial: Filial) => void;
+}> = ({ filial, acao, onClose, onChanged }) => {
+  const form = useZodForm(situacaoSchema, { defaultValues: { justificativa: '' } });
+  const [ciclos, setCiclos] = useState<FilialUsoCiclo[]>([]);
+  const [maisCiclos, setMaisCiclos] = useState(0);
+  const titulo = acao === 'inativar' ? 'Inativar filial' : 'Reativar filial';
+
+  const onSubmit = async (values: z.output<typeof situacaoSchema>) => {
+    setCiclos([]);
+    setMaisCiclos(0);
+    try {
+      const call = acao === 'inativar' ? filiaisService.inativar : filiaisService.reativar;
+      const res = await call(filial.id, values.justificativa.trim(), filial.version);
+      notify.success(acao === 'inativar' ? 'Filial inativada com sucesso.' : 'Filial reativada com sucesso.');
+      onChanged(res.data.data);
+    } catch (err) {
+      const apiError = applyApiErrors(form, err, acao === 'inativar' ? 'Erro ao inativar a filial.' : 'Erro ao reativar a filial.');
+      if (apiError.code === 'FILIAL_EM_USO') {
+        const details = apiError.details as Array<Record<string, any>>;
+        setCiclos(details.filter(d => d?.code === 'CICLO_NAO_ENCERRADO') as FilialUsoCiclo[]);
+        setMaisCiclos(Number(details.find(d => d?.code === 'MAIS_CICLOS')?.quantidade ?? 0));
+      }
+    }
+  };
+
+  return (
+    <AppModal
+      open
+      onClose={onClose}
+      title={titulo}
+      description={`${filial.codigo} - ${filial.nome}`}
+      isDirty={form.formState.isDirty}
+      footer={
+        <>
+          <DialogCancelButton />
+          <Button
+            type="submit"
+            form="form-situacao-filial"
+            variant={acao === 'inativar' ? 'danger' : 'primary'}
+            loading={form.formState.isSubmitting}
+            loadingText="Salvando..."
+          >
+            {titulo}
+          </Button>
+        </>
+      }
+    >
+      <Form form={form} onSubmit={onSubmit} id="form-situacao-filial" className="flex flex-col gap-4">
+        <FormRootError />
+        {ciclos.length > 0 && (
+          <div data-testid="filial-ciclos-em-uso">
+            <p className="text-sm font-medium text-slate-800">Ciclos não encerrados que usam a filial:</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-700">
+              {ciclos.map(c => (
+                <li key={c.ciclo_id}>
+                  <span className="font-mono">{c.ciclo_codigo}</span> — {statusLabel('ciclo', c.status)} ({USO_LABEL[c.uso] ?? c.uso})
+                </li>
+              ))}
+            </ul>
+            {maisCiclos > 0 && <p className="mt-1 text-xs text-slate-600">e mais {pluralize(maisCiclos, 'ciclo', 'ciclos')}.</p>}
+          </div>
+        )}
+        {acao === 'inativar' ? (
+          <FormAlert tone="warning">
+            A filial inativa deixa de aparecer nas opções das NFs dos ciclos, mas continua nos ciclos em que já está gravada.
+          </FormAlert>
+        ) : (
+          <p className="text-sm text-slate-700">A filial volta a aparecer nas opções das NFs dos ciclos.</p>
+        )}
+        <FormField name="justificativa" label="Justificativa" required>
+          {f => <Textarea {...f} rows={3} maxLength={1000} placeholder="Motivo da mudança de situação" />}
+        </FormField>
+      </Form>
+    </AppModal>
   );
 };

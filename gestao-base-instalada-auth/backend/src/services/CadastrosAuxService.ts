@@ -29,7 +29,8 @@ export interface ListResult<T> {
 const SIMPLE_TABLES = ['fabricantes', 'tecnologias', 'tipos_ativo'] as const;
 type SimpleTable = (typeof SIMPLE_TABLES)[number];
 const ALLOWED_SORT_SIMPLE = ['nome', 'status', 'created_at', 'codigo_terceiros'];
-const ALLOWED_SORT_MODELOS = ['nome', 'status', 'created_at', 'fabricante_id', 'tecnologia_id', 'tipo_ativo_id', 'part_number'];
+const MODELO_DUPLICADO = 'Já existe um modelo com este nome nesta Business Unit.';
+const ALLOWED_SORT_MODELOS =['nome', 'status', 'created_at', 'fabricante_id', 'tecnologia_id', 'tipo_ativo_id', 'part_number'];
 
 function resolvePage(p?: number): number {
   return p && p > 0 ? p : 1;
@@ -130,7 +131,7 @@ export class CadastrosAuxService {
   ): Promise<{ id: number }> {
     const trimmed = (nome || '').trim();
     if (!trimmed) {
-      throw Object.assign(new Error('Nome é obrigatório.'), { status: 400 });
+      throw Object.assign(new Error('Nome é obrigatório.'), { status: 400, field: 'nome' });
     }
 
     const duplicate = await db(table)
@@ -139,7 +140,7 @@ export class CadastrosAuxService {
       .first();
 
     if (duplicate) {
-      throw Object.assign(new Error('Já existe um registro com este nome nesta Business Unit.'), { status: 400 });
+      throw Object.assign(new Error('Já existe um registro com este nome nesta Business Unit.'), { status: 400, field: 'nome' });
     }
 
     const ct = (codigoTerceiros || '').trim() || null;
@@ -205,7 +206,7 @@ export class CadastrosAuxService {
     if (payload.nome !== undefined) {
       const trimmed = (payload.nome || '').trim();
       if (!trimmed) {
-        throw Object.assign(new Error('Nome é obrigatório.'), { status: 400 });
+        throw Object.assign(new Error('Nome é obrigatório.'), { status: 400, field: 'nome' });
       }
       if (trimmed !== row.nome) {
         const dup = await db(table)
@@ -214,7 +215,7 @@ export class CadastrosAuxService {
           .whereNot({ id })
           .first();
         if (dup) {
-          throw Object.assign(new Error('Já existe um registro com este nome nesta Business Unit.'), { status: 400 });
+          throw Object.assign(new Error('Já existe um registro com este nome nesta Business Unit.'), { status: 400, field: 'nome' });
         }
       }
       updates.nome = trimmed;
@@ -226,7 +227,7 @@ export class CadastrosAuxService {
 
     if (payload.status !== undefined) {
       if (!['ATIVO', 'INATIVO'].includes(payload.status)) {
-        throw Object.assign(new Error('Status inválido. Use ATIVO ou INATIVO.'), { status: 400 });
+        throw Object.assign(new Error('Status inválido. Use ATIVO ou INATIVO.'), { status: 400, field: 'status' });
       }
       updates.status = payload.status;
     }
@@ -464,26 +465,28 @@ export class CadastrosAuxService {
   ): Promise<{ id: number }> {
     const nome = (payload.nome || '').trim();
     if (!nome) {
-      throw Object.assign(new Error('Nome é obrigatório.'), { status: 400 });
+      throw Object.assign(new Error('Nome é obrigatório.'), { status: 400, field: 'nome' });
     }
     if (!payload.fabricante_id) {
-      throw Object.assign(new Error('Fabricante é obrigatório.'), { status: 400 });
+      throw Object.assign(new Error('Fabricante é obrigatório.'), { status: 400, field: 'fabricante_id' });
     }
     if (!payload.tipo_ativo_id) {
-      throw Object.assign(new Error('Tipo de ativo é obrigatório.'), { status: 400 });
+      throw Object.assign(new Error('Tipo de ativo é obrigatório.'), { status: 400, field: 'tipo_ativo_id' });
     }
 
     await this.validateRelations(businessUnitId, payload.fabricante_id, payload.tecnologia_id ?? null, payload.tipo_ativo_id);
 
+    // Mesma regra do índice único do banco (ux_modelos_ativo_bu_nome_active): nome único na BU,
+    // qualquer fabricante. Antes conferia por fabricante e o banco recusava com erro 500.
     const duplicate = await db('modelos_ativo')
-      .where({ business_unit_id: businessUnitId, fabricante_id: payload.fabricante_id, nome })
+      .where({ business_unit_id: businessUnitId, nome })
       .whereNull('deleted_at')
       .first();
 
     if (duplicate) {
       throw Object.assign(
-        new Error('Já existe um modelo com este nome para este fabricante nesta Business Unit.'),
-        { status: 400 }
+        new Error(MODELO_DUPLICADO),
+        { status: 400, field: 'nome' }
       );
     }
 
@@ -571,19 +574,19 @@ export class CadastrosAuxService {
     if (payload.nome !== undefined) {
       const trimmed = (payload.nome || '').trim();
       if (!trimmed) {
-        throw Object.assign(new Error('Nome é obrigatório.'), { status: 400 });
+        throw Object.assign(new Error('Nome é obrigatório.'), { status: 400, field: 'nome' });
       }
-      const nomeFabricanteChanged = trimmed !== row.nome || newFabricanteId !== row.fabricante_id;
-      if (nomeFabricanteChanged) {
+      // Unicidade só depende do nome (índice do banco); trocar o fabricante não muda nada.
+      if (trimmed !== row.nome) {
         const dup = await db('modelos_ativo')
-          .where({ business_unit_id: businessUnitId, fabricante_id: newFabricanteId, nome: trimmed })
+          .where({ business_unit_id: businessUnitId, nome: trimmed })
           .whereNull('deleted_at')
           .whereNot({ id })
           .first();
         if (dup) {
           throw Object.assign(
-            new Error('Já existe um modelo com este nome para este fabricante nesta Business Unit.'),
-            { status: 400 }
+            new Error(MODELO_DUPLICADO),
+            { status: 400, field: 'nome' }
           );
         }
       }
@@ -604,7 +607,7 @@ export class CadastrosAuxService {
 
     if (payload.status !== undefined) {
       if (!['ATIVO', 'INATIVO'].includes(payload.status)) {
-        throw Object.assign(new Error('Status inválido. Use ATIVO ou INATIVO.'), { status: 400 });
+        throw Object.assign(new Error('Status inválido. Use ATIVO ou INATIVO.'), { status: 400, field: 'status' });
       }
       updates.status = payload.status;
     }

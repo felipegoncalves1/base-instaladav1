@@ -272,8 +272,8 @@ describe('SkeletonUserAccessCard', () => {
 
   it('renders three info rows', () => {
     const { container } = render(<SkeletonUserAccessCard />);
-    // Each info item has the bg-[#f8fafc] class
-    const infos = container.querySelectorAll('.bg-\\[\\#f8fafc\\]');
+    // Each info item has the bg-slate-50 class (token do tema, claro e escuro)
+    const infos = container.querySelectorAll('.bg-slate-50');
     expect(infos.length).toBeGreaterThanOrEqual(3);
   });
 });

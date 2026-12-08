@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!-- Processos em segundo plano: despacho de webhooks do outbox domain_events (etapa 9b) e a fila de e-mails (esqueleto). -->
+
+  <!--
+    Segredos de desenvolvimento (B15 parte 2, ADR-043): `dotnet user-secrets` com este id (só as chaves que o Worker usa). Em
+    Development o host carrega os user-secrets e as variáveis de ambiente continuam prevalecendo. Cópia do antigo backend/.env:
+    `npm run config:migrar` na raiz (README, "Configuração").
+  -->
+  <PropertyGroup>
+    <UserSecretsId>techub-base-instalada-worker</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Techub.BaseInstalada.Data\Techub.BaseInstalada.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Techub.BaseInstalada.Worker.Tests" />
+  </ItemGroup>
+
+</Project>

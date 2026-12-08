@@ -1,5 +1,7 @@
 # Webhook Dispatcher — Guia de Implementação e Operação
 
+> **Nota (B15 parte 2, 07/12/2026 — ADR-043):** guia da implementação no backend Node (desligado) — **obsoleto como guia de operação**. O despachante roda no Worker .NET (ADR-025, ADR-027): operação em `backend-dotnet/README.md`, "Worker"; código em `Application/Webhooks/` e `Worker/Workers.cs`. O script de normalização citado abaixo não foi portado (motivo no mapa). Equivalências Node → .NET: [backend-dotnet/docs/mapa-node-dotnet.md](../../backend-dotnet/docs/mapa-node-dotnet.md).
+
 **Projeto:** Gestão Base Instalada  
 **Data:** 2026-06-16
 

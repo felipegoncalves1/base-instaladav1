@@ -2,6 +2,7 @@ import db from '../config/db';
 import { AuditService } from './AuditService';
 import { computeFieldChanges } from '../utils/domainEventDiff';
 import { EntitySnapshotService } from './EntitySnapshotService';
+import { versionedUpdate } from '../utils/concurrency';
 
 export interface ListProjetosParams {
   page?: number;
@@ -121,11 +122,11 @@ export class ProjetosService {
     ua?: string
   ): Promise<{ id: number }> {
     const codigo = (payload.codigo_projeto || '').trim();
-    if (!codigo) throw Object.assign(new Error('Código do projeto é obrigatório.'), { status: 400 });
+    if (!codigo) throw Object.assign(new Error('Código do projeto é obrigatório.'), { status: 400, field: 'codigo_projeto' });
 
     const nome = (payload.nome_projeto || '').trim();
-    if (!nome) throw Object.assign(new Error('Nome do projeto é obrigatório.'), { status: 400 });
-    if (nome.length > 200) throw Object.assign(new Error('Nome do projeto deve ter no máximo 200 caracteres.'), { status: 400 });
+    if (!nome) throw Object.assign(new Error('Nome do projeto é obrigatório.'), { status: 400, field: 'nome_projeto' });
+    if (nome.length > 200) throw Object.assign(new Error('Nome do projeto deve ter no máximo 200 caracteres.'), { status: 400, field: 'nome_projeto' });
 
     await this.validateUniqueCodigoProjeto(businessUnitId, codigo);
     this.validateDatas(payload.data_inicio, payload.data_fim);
@@ -180,7 +181,7 @@ export class ProjetosService {
 
     if (payload.codigo_projeto !== undefined) {
       const codigo = (payload.codigo_projeto || '').trim();
-      if (!codigo) throw Object.assign(new Error('Código do projeto é obrigatório.'), { status: 400 });
+      if (!codigo) throw Object.assign(new Error('Código do projeto é obrigatório.'), { status: 400, field: 'codigo_projeto' });
       if (codigo !== row.codigo_projeto) {
         await this.validateUniqueCodigoProjeto(businessUnitId, codigo, id);
       }
@@ -189,8 +190,8 @@ export class ProjetosService {
 
     if (payload.nome_projeto !== undefined) {
       const nome = (payload.nome_projeto || '').trim();
-      if (!nome) throw Object.assign(new Error('Nome do projeto é obrigatório.'), { status: 400 });
-      if (nome.length > 200) throw Object.assign(new Error('Nome do projeto deve ter no máximo 200 caracteres.'), { status: 400 });
+      if (!nome) throw Object.assign(new Error('Nome do projeto é obrigatório.'), { status: 400, field: 'nome_projeto' });
+      if (nome.length > 200) throw Object.assign(new Error('Nome do projeto deve ter no máximo 200 caracteres.'), { status: 400, field: 'nome_projeto' });
       updates.nome_projeto = nome;
     }
 
@@ -227,7 +228,7 @@ export class ProjetosService {
     }
 
     if (Object.keys(updates).length > 0) {
-      await db('projetos').where({ id }).update(updates);
+      await versionedUpdate(db, 'projetos', { id }, (payload as any).version, updates);
 
       await AuditService.log({
         actorUserId:    actorId,
@@ -432,12 +433,12 @@ export class ProjetosService {
       .whereNull('deleted_at');
     if (excludeId) query.whereNot({ id: excludeId });
     const dup = await query.first();
-    if (dup) throw Object.assign(new Error('Código do projeto já cadastrado nesta Business Unit.'), { status: 400 });
+    if (dup) throw Object.assign(new Error('Código do projeto já cadastrado nesta Business Unit.'), { status: 400, field: 'codigo_projeto' });
   }
 
   private static validateDatas(dataInicio?: string | null, dataFim?: string | null): void {
     if (dataInicio && dataFim && dataFim < dataInicio) {
-      throw Object.assign(new Error('Data de fim deve ser maior ou igual à data de início.'), { status: 400 });
+      throw Object.assign(new Error('Data de fim deve ser maior ou igual à data de início.'), { status: 400, field: 'data_fim' });
     }
   }
 

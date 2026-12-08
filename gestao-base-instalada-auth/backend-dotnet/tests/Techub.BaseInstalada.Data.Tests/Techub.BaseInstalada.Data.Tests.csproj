@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Techub.BaseInstalada.Data\Techub.BaseInstalada.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- Schema/catalog.snapshot.json: cópia local, congelada, do catálogo do banco do Node de 27/11 (o esquema da migration de base). Não depende
+       mais do backend Node (desligado na B15 parte 2, ADR-043); o esquema evolui pelas migrations do .NET (Schema/dotnet-evolucoes.json). -->
+  <ItemGroup>
+    <Content Include="Schema\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

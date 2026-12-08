@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import type { Knex } from 'knex';
 import db from '../config/db';
 import { env } from '../config/env';
 import { getRequestContext } from '../utils/requestContext';
@@ -99,9 +100,15 @@ export class DomainEventService {
     return { known: entry !== null, entry };
   }
 
-  static async recordEvent(params: RecordEventParams): Promise<string | null> {
+  /**
+   * Grava o evento (falha só vai para o log do servidor). `trx`: grava pela transação
+   * informada — o evento só aparece para o despachante de webhooks se a operação for
+   * confirmada; desfeita a transação, o evento some junto.
+   */
+  static async recordEvent(params: RecordEventParams, trx?: Knex | Knex.Transaction): Promise<string | null> {
     const eventId = randomUUID();
     const requestContext = getRequestContext();
+    const query = trx ?? db;
 
     try {
       const strict = isStrictMode();
@@ -127,13 +134,13 @@ export class DomainEventService {
       // call site gets them for free instead of having to pass them by hand.
       let resolvedParams = params;
       if (!params.businessUnit && params.businessUnitId) {
-        const bu = await db('business_units').where({ id: params.businessUnitId }).select('code', 'name').first();
+        const bu = await query('business_units').where({ id: params.businessUnitId }).select('code', 'name').first();
         if (bu) {
           resolvedParams = { ...resolvedParams, businessUnit: { id: params.businessUnitId, codigo: bu.code, nome: bu.name } };
         }
       }
       if (!params.actorName && params.actorUserId) {
-        const user = await db('users').where({ id: params.actorUserId }).select('name').first();
+        const user = await query('users').where({ id: params.actorUserId }).select('name').first();
         if (user) {
           resolvedParams = { ...resolvedParams, actorName: user.name };
         }
@@ -172,7 +179,7 @@ export class DomainEventService {
         status: 'RECORDED' as EventStatus,
       };
 
-      await db('domain_events').insert(row);
+      await query('domain_events').insert(row);
       return eventId;
     } catch (err: any) {
       console.error('[DomainEventService] Failed to record event:', params.eventType, err?.message);
@@ -252,12 +259,20 @@ export class DomainEventService {
     aggregateType: string,
     aggregateId: number,
     businessUnitId?: number,
+    allowedProjectIds: number[] | null = null,
   ): Promise<DomainEvent[]> {
+    // Mesmo escopo por projeto da listagem (antes, acesso restrito via eventos de outros projetos da BU).
+    if (allowedProjectIds !== null && allowedProjectIds.length === 0) return [];
     let q = db('domain_events')
       .where({ aggregate_type: aggregateType, aggregate_id: aggregateId })
       .orderBy('occurred_at', 'desc')
       .limit(500);
     if (businessUnitId) q = q.where('business_unit_id', businessUnitId);
+    if (allowedProjectIds !== null) {
+      q = q.where((builder: any) => {
+        builder.whereIn('projeto_id', allowedProjectIds).orWhereNull('projeto_id');
+      });
+    }
     return q;
   }
 

@@ -1,4 +1,46 @@
-import React, { useCallback, useEffect, useState, Component } from 'react';
+import React, { Component, useCallback, useEffect, useId, useState } from 'react';
+import {
+  Activity,
+  BarChart2,
+  Building2,
+  Clock,
+  FileText,
+  FolderKanban,
+  HardDrive,
+  Info,
+  LayoutDashboard,
+  Lock,
+  Package,
+  RefreshCw,
+  ShieldOff,
+  TrendingDown,
+  Undo2,
+  Wallet,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { dashboardService } from '../services/dashboardService';
+import type { DashboardPayload, DashboardFilters } from '../services/dashboardService';
+import { SkeletonKpiGrid } from '../components/ui/SkeletonKpiGrid';
+import { FavoritePageButton } from '../components/FavoritePageButton';
+import {
+  Badge,
+  Button,
+  DateRangeFilter,
+  EmptyState,
+  ErrorState,
+  Field,
+  IconButton,
+  PageHeader,
+  Select,
+  StatusBadge,
+} from '../components/ui';
+import type { StatusTone } from '../utils/statusRegistry';
+import { statusLabel, statusOptions } from '../utils/statusRegistry';
+import { SITUACAO_LABELS, enumOptions, statusOperacionalLabel } from '../utils/enumLabels';
+import { formatMoney, formatNumber, pluralize } from '../utils/format';
+import { cn } from '../lib/utils';
+
+const PAGE_TITLE = 'Dashboard da Base Instalada';
 
 // ─── error boundary ───────────────────────────────────────────────────────────
 
@@ -11,48 +53,24 @@ class DashboardErrorBoundary extends Component<
     this.state = { error: null };
   }
   static getDerivedStateFromError(err: Error) {
-    return { error: err?.message ?? 'Erro inesperado no Dashboard.' };
+    return { error: err?.message ?? 'Erro inesperado ao exibir os indicadores.' };
   }
   render() {
     if (this.state.error) {
       return (
-        <div className="flex flex-col items-center justify-center py-24 space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-100 flex items-center justify-center">
-            <span style={{ fontSize: 32 }}>⚠</span>
-          </div>
-          <p className="text-base font-semibold text-slate-700">Erro ao renderizar o Dashboard</p>
-          <p className="text-sm text-slate-500 text-center max-w-sm">{this.state.error}</p>
-          <button
-            onClick={() => { this.setState({ error: null }); window.location.reload(); }}
-            className="mt-2 px-4 py-2 text-sm font-semibold bg-primary text-white rounded-lg shadow-sm hover:shadow-md transition-shadow"
-          >
-            Recarregar
-          </button>
+        <div className="rounded-xl border border-slate-200 bg-white">
+          <ErrorState
+            title="Não foi possível exibir os indicadores."
+            description={this.state.error}
+            retryLabel="Recarregar página"
+            onRetry={() => { this.setState({ error: null }); window.location.reload(); }}
+          />
         </div>
       );
     }
     return this.props.children;
   }
 }
-import {
-  LayoutDashboard,
-  RefreshCw,
-  AlertTriangle,
-  Package,
-  FolderKanban,
-  FileText,
-  UserCheck,
-  Database,
-  Clock,
-  ShieldOff,
-  BarChart2,
-  Activity,
-} from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import { dashboardService } from '../services/dashboardService';
-import type { DashboardPayload, DashboardFilters } from '../services/dashboardService';
-import { SkeletonKpiGrid } from '../components/ui/SkeletonKpiGrid';
-import { FavoritePageButton } from '../components/FavoritePageButton';
 
 // ─── permission hook ──────────────────────────────────────────────────────────
 
@@ -68,48 +86,65 @@ function useModulePermission(moduleName: string) {
   };
 }
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
+// ─── options ──────────────────────────────────────────────────────────────────
 
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
-}
-
-function formatNumber(value: number | null | undefined): string {
-  if (value === null || value === undefined) return '—';
-  return new Intl.NumberFormat('pt-BR').format(value);
-}
+const SITUACAO_OPTIONS = enumOptions(SITUACAO_LABELS);
+const STATUS_CICLO_OPTIONS = statusOptions('ciclo', [
+  'PENDENTE', 'EM_IMPLANTACAO', 'ATIVO', 'EM_PROCESSO_DEVOLUCAO', 'DEVOLVIDO', 'ENCERRADO', 'INATIVO', 'CANCELADO',
+]);
 
 // ─── sub-components ───────────────────────────────────────────────────────────
 
-interface KpiCardProps {
+const cardClass = 'rounded-xl border border-slate-200 bg-white shadow-sm';
+
+interface KpiDefinition {
+  id: string;
   label: string;
   value: string;
+  /** O que o indicador conta (UX-039). */
+  definition: string;
   icon: React.ReactNode;
-  colorClass?: string;
+  /** Tom semântico só quando o número pede ação (D-08). */
+  tone?: StatusTone;
+  toneLabel?: string;
 }
 
-function KpiCard({ label, value, icon, colorClass = 'bg-primary/10 text-primary' }: KpiCardProps) {
-  const displayStr = String(value ?? '—');
-  const isAmber  = colorClass.includes('amber') || colorClass.includes('yellow') || colorClass.includes('warning');
-  const isDanger = colorClass.includes('red') || colorClass.includes('danger');
-  const isBlue   = colorClass.includes('blue');
-  const gradientClass = isDanger ? 'kpi-gradient-danger' : isAmber ? 'kpi-gradient-warning' : isBlue ? 'kpi-gradient-blue' : 'kpi-gradient-primary';
-  const accentClass   = isDanger ? 'card-accent-danger'  : isAmber ? 'card-accent-warning'  : isBlue ? 'card-accent-blue'  : 'card-accent-primary';
+/** Indicador principal: número em destaque e definição sempre visível. */
+function PrimaryKpi({ kpi }: { kpi: KpiDefinition }) {
+  const toneText = kpi.tone === 'warning' ? 'text-warning-fg' : kpi.tone === 'danger' ? 'text-danger-fg' : 'text-slate-900';
   return (
-    <div className={`card card-lift ${gradientClass} ${accentClass} p-4 rounded-lg flex items-center gap-3 overflow-hidden min-w-0`}>
-      <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 shadow-sm ${colorClass}`}>
-        {icon}
+    <div className={cn(cardClass, 'flex min-w-0 flex-col gap-2 p-4')}>
+      <div className="flex items-center gap-2 text-slate-600">
+        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">{kpi.icon}</span>
+        <p className="text-sm font-medium leading-snug text-slate-700">{kpi.label}</p>
       </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider truncate leading-tight"
-           title={label}>
-          {label}
-        </p>
-        <p className="text-base font-bold text-[#111827] mt-0.5 truncate leading-tight tabular-nums"
-           title={displayStr}>
-          {displayStr}
-        </p>
+      <div className="flex flex-wrap items-baseline gap-2">
+        <p className={cn('text-3xl font-semibold leading-tight tabular-nums', toneText)}>{kpi.value}</p>
+        {kpi.tone && kpi.toneLabel && <Badge tone={kpi.tone}>{kpi.toneLabel}</Badge>}
       </div>
+      <p className="text-xs leading-relaxed text-slate-600">{kpi.definition}</p>
+    </div>
+  );
+}
+
+/** Indicador complementar: compacto, com a definição na dica (mouse e teclado). */
+function SecondaryKpi({ kpi }: { kpi: KpiDefinition }) {
+  const defId = useId();
+  return (
+    <div className="min-w-0 px-4 py-3">
+      <dt className="flex items-center gap-1.5 text-sm text-slate-700">
+        <span className="flex-shrink-0 text-slate-500">{kpi.icon}</span>
+        <span>{kpi.label}</span>
+        <IconButton
+          label={`Sobre o indicador ${kpi.label}`}
+          icon={<Info />}
+          size="sm"
+          tooltipContent={kpi.definition}
+          aria-describedby={defId}
+        />
+        <span id={defId} className="sr-only">{kpi.definition}</span>
+      </dt>
+      <dd className="pl-[1.375rem] text-lg font-semibold tabular-nums text-slate-900">{kpi.value}</dd>
     </div>
   );
 }
@@ -123,34 +158,26 @@ function DistTable({ title, rows }: DistTableProps) {
   const safeRows = Array.isArray(rows) ? rows : [];
   const max = safeRows.length > 0 ? Math.max(...safeRows.map(r => r.total)) : 1;
   return (
-    <div className="bg-white rounded-lg border border-[#e5e7eb] shadow-sm overflow-hidden">
-      <div className="px-4 py-3 border-b border-[#e5e7eb] flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-[#111827]">{title}</h3>
-        {safeRows.length > 0 && (
-          <span className="text-[10px] font-semibold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">
-            {safeRows.length} itens
-          </span>
-        )}
+    <div className={cn(cardClass, 'overflow-hidden')}>
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        {safeRows.length > 0 && <Badge>{pluralize(safeRows.length, 'item', 'itens')}</Badge>}
       </div>
       {safeRows.length === 0 ? (
-        <div className="empty-state py-8">
-          <p className="text-xs text-[#9ca3af]">Sem dados disponíveis</p>
-        </div>
+        <p className="px-4 py-8 text-center text-sm text-slate-600">Sem dados disponíveis</p>
       ) : (
-        <ul className="divide-y divide-[#f3f4f6]">
+        <ul className="divide-y divide-slate-100">
           {safeRows.map((row, i) => {
             const pct = max > 0 ? Math.round((row.total / max) * 100) : 0;
             return (
-              <li key={i} className="px-4 py-2.5 hover:bg-[#f9fafb] transition-colors">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-xs text-slate-700 truncate max-w-[160px]" title={row.label}>{row.label}</span>
-                  <span className="text-xs font-semibold text-[#111827] tabular-nums ml-2 flex-shrink-0">{formatNumber(row.total)}</span>
+              <li key={`${row.label}-${i}`} className="px-4 py-2.5">
+                <div className="mb-1 flex items-start justify-between gap-2">
+                  <span className="min-w-0 break-words text-sm text-slate-700">{row.label}</span>
+                  <span className="flex-shrink-0 text-sm font-semibold tabular-nums text-slate-900">{formatNumber(row.total)}</span>
                 </div>
-                <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-primary/40 rounded-full transition-all duration-500"
-                    style={{ width: `${pct}%` }}
-                  />
+                {/* Barra decorativa (o número acima é a informação); contraste ≥ 3:1 com o trilho. */}
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                  <div className="h-full rounded-full bg-slate-600" style={{ width: `${pct}%` }} />
                 </div>
               </li>
             );
@@ -161,30 +188,36 @@ function DistTable({ title, rows }: DistTableProps) {
   );
 }
 
-function AlertList({ title, items, color }: { title: string; items: any[]; color: string }) {
+interface AlertItem {
+  id: number;
+  ciclo_codigo?: string | null;
+  ativo_descricao?: string | null;
+}
+
+function AlertList({ title, description, items, tone }: { title: string; description: string; items: AlertItem[] | undefined; tone: StatusTone }) {
   const safeItems = Array.isArray(items) ? items : [];
-  const borderClass = color === 'amber' ? 'border-amber-200 bg-amber-50' : color === 'orange' ? 'border-orange-200 bg-orange-50' : 'border-red-200 bg-red-50';
-  const headClass = color === 'amber' ? 'border-amber-200 text-amber-800' : color === 'orange' ? 'border-orange-200 text-orange-800' : 'border-red-200 text-red-800';
-  const textClass = color === 'amber' ? 'text-amber-700' : color === 'orange' ? 'text-orange-700' : 'text-red-700';
+  const hasItems = safeItems.length > 0;
   return (
-    <div className={`rounded-lg border shadow-sm overflow-hidden ${borderClass}`}>
-      <div className={`px-4 py-3 border-b ${headClass}`}>
-        <h3 className="text-sm font-semibold">{title} ({safeItems.length})</h3>
+    <div className={cn(cardClass, 'overflow-hidden')}>
+      <div className="border-b border-slate-200 px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+          <Badge tone={hasItems ? tone : 'neutral'}>{pluralize(safeItems.length, 'ciclo', 'ciclos')}</Badge>
+        </div>
+        <p className="mt-0.5 text-xs text-slate-600">{description}</p>
       </div>
-      {safeItems.length === 0 ? (
-        <p className={`px-4 py-4 text-sm ${textClass}`}>Nenhum item.</p>
+      {!hasItems ? (
+        <p className="px-4 py-4 text-sm text-slate-600">Nenhum item.</p>
       ) : (
-        <ul className="divide-y divide-white/50">
-          {safeItems.slice(0, 5).map((item: any, i: number) => (
-            <li key={i} className="px-4 py-2">
-              <p className={`text-sm font-medium ${textClass}`}>{item.ciclo_codigo ?? `#${item.id}`}</p>
-              {item.ativo_descricao && (
-                <p className={`text-xs ${textClass} opacity-80`}>{item.ativo_descricao}</p>
-              )}
+        <ul className="divide-y divide-slate-100">
+          {safeItems.slice(0, 5).map((item) => (
+            <li key={item.id} className="px-4 py-2">
+              <p className="text-sm font-medium text-slate-900">{item.ciclo_codigo ?? `#${item.id}`}</p>
+              {item.ativo_descricao && <p className="text-xs text-slate-600">{item.ativo_descricao}</p>}
             </li>
           ))}
           {safeItems.length > 5 && (
-            <li className={`px-4 py-2 text-xs ${textClass}`}>+{safeItems.length - 5} mais</li>
+            <li className="px-4 py-2 text-xs text-slate-600">+{safeItems.length - 5} mais</li>
           )}
         </ul>
       )}
@@ -195,8 +228,11 @@ function AlertList({ title, items, color }: { title: string; items: any[]; color
 // ─── main component ───────────────────────────────────────────────────────────
 
 const DashboardInner: React.FC = () => {
-  const { activeBU } = useAuth();
+  const { activeBU, activeProject } = useAuth();
+  // AJ-BI-02 (bloco B09): com Projeto ativo, os números são só dele (o servidor aplica o contexto); com "Todos os Projetos", a abrangência.
+  const projetoAtivoTexto = activeProject ? `${activeProject.codigo} — ${activeProject.nome}` : null;
   const { canRead } = useModulePermission('dashboard');
+  const filtersHelpId = useId();
 
   const buId = activeBU?.business_unit_id ?? null;
   const [data, setData] = useState<DashboardPayload | null>(null);
@@ -223,15 +259,23 @@ const DashboardInner: React.FC = () => {
     if (buId && canRead) {
       load(filters);
     }
+     
   }, [buId, canRead]);
 
   function handleFilterChange(field: keyof DashboardFilters, value: string) {
     setFormFilters((prev) => ({ ...prev, [field]: value || undefined }));
   }
 
-  function handleApplyFilters() {
+  function handleApplyFilters(e?: React.FormEvent) {
+    e?.preventDefault();
     setFilters(formFilters);
     load(formFilters);
+  }
+
+  function handleClearFilters() {
+    setFormFilters({});
+    setFilters({});
+    load({});
   }
 
   function handleRefresh() {
@@ -242,26 +286,41 @@ const DashboardInner: React.FC = () => {
   const dist = data?.distribuicoes;
   const alertas = data?.alertas;
   const recentes = data?.recentes;
+  const hasFilters = Object.values(formFilters).some(v => v !== undefined && v !== '');
 
-  function toDistRows(raw: any): Array<{ label: string; total: number }> {
-    if (!Array.isArray(raw)) return [];
-    return raw.map((r) => ({
-      label: String(r.label ?? r.status ?? r.status_operacional ?? r.tipo ?? r.fabricante ?? r.projeto ?? r.nome ?? '—'),
-      total: Number(r.total ?? r.count ?? 0),
-    }));
-  }
+  const header = (
+    <PageHeader
+      title={PAGE_TITLE}
+      description={activeBU?.business_unit_name
+        ? `Visão consolidada da empresa ${activeBU.business_unit_name}${projetoAtivoTexto ? ` — só o Projeto ativo ${projetoAtivoTexto}` : ''}`
+        : undefined}
+      meta={<FavoritePageButton moduleName="dashboard" favoriteKey="dashboard" label="Dashboard" route="/dashboard" icon="layout-dashboard" />}
+      actions={buId && canRead ? (
+        <Button
+          variant="secondary"
+          onClick={handleRefresh}
+          loading={loading}
+          loadingText="Atualizando..."
+          leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}
+        >
+          Atualizar
+        </Button>
+      ) : undefined}
+    />
+  );
 
   // ─── sem BU selecionada ─────────────────────────────────────────────────────
   if (!buId) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 space-y-4">
-        <div className="w-16 h-16 rounded-full bg-[#f3f4f6] flex items-center justify-center">
-          <LayoutDashboard className="w-8 h-8 text-[#9ca3af]" />
+      <div className="space-y-6">
+        {header}
+        <div className={cardClass}>
+          <EmptyState
+            icon={<LayoutDashboard className="h-6 w-6" />}
+            title="Selecione uma unidade de negócio (BU) ativa"
+            description="Para ver os indicadores, selecione uma BU no seletor do cabeçalho."
+          />
         </div>
-        <p className="text-base font-semibold text-slate-700">Selecione uma Business Unit ativa</p>
-        <p className="text-sm text-slate-500 text-center max-w-xs">
-          Para visualizar os indicadores do Dashboard, selecione uma BU ativa no menu superior.
-        </p>
       </div>
     );
   }
@@ -269,253 +328,307 @@ const DashboardInner: React.FC = () => {
   // ─── sem permissão ──────────────────────────────────────────────────────────
   if (!canRead) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 space-y-4">
-        <div className="w-16 h-16 rounded-full bg-[#fef3c7] flex items-center justify-center">
-          <ShieldOff className="w-8 h-8 text-[#d97706]" />
+      <div className="space-y-6">
+        {header}
+        <div className={cardClass}>
+          <EmptyState
+            icon={<ShieldOff className="h-6 w-6" />}
+            title="Sem permissão de acesso"
+            description="Seu perfil não tem acesso de leitura a estes indicadores. Solicite ao administrador."
+          />
         </div>
-        <p className="text-base font-semibold text-slate-700">Sem permissão de acesso</p>
-        <p className="text-sm text-slate-500 text-center max-w-xs">
-          Seu papel não possui acesso de leitura ao módulo Dashboard. Solicite ao administrador.
-        </p>
       </div>
     );
   }
 
+  const primaryKpis: KpiDefinition[] = kpis ? [
+    {
+      id: 'ciclosAtivos',
+      label: 'Ciclos ativos',
+      value: formatNumber(kpis.ciclosAtivos),
+      definition: 'Ciclos com status Ativo: equipamento implantado e em operação no cliente. Não inclui pendentes, em implantação nem em devolução.',
+      icon: <Activity className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'ciclosEmDevolucao',
+      label: 'Em devolução',
+      value: formatNumber(kpis.ciclosEmDevolucao),
+      definition: 'Ciclos não encerrados que já têm NF de devolução informada.',
+      icon: <Undo2 className="h-4 w-4" aria-hidden="true" />,
+      tone: kpis.ciclosEmDevolucao > 0 ? 'warning' : undefined,
+      toneLabel: 'Requer acompanhamento',
+    },
+    {
+      id: 'totalAtivos',
+      label: 'Total de ativos',
+      value: formatNumber(kpis.totalAtivos),
+      definition: projetoAtivoTexto ? 'Equipamentos com ciclo no Projeto ativo, em qualquer status.' : 'Equipamentos cadastrados na empresa, em qualquer status.',
+      icon: <HardDrive className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'saldoResidualTotal',
+      label: 'Saldo residual',
+      value: formatMoney(kpis.saldoResidualTotal),
+      definition: 'Soma do saldo residual dos ciclos não encerrados (situação Ativo).',
+      icon: <Wallet className="h-4 w-4" aria-hidden="true" />,
+    },
+  ] : [];
+
+  const secondaryKpis: KpiDefinition[] = kpis ? [
+    {
+      id: 'ciclosEncerrados',
+      label: 'Ciclos encerrados',
+      value: formatNumber(kpis.ciclosEncerrados),
+      definition: 'Ciclos com situação Encerrado.',
+      icon: <Lock className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'tempoMedioCicloDias',
+      label: 'Tempo médio de ciclo (dias)',
+      value: kpis.tempoMedioCicloDias > 0 ? formatNumber(kpis.tempoMedioCicloDias) : '—',
+      definition: 'Média de dias entre o início e o fim dos ciclos encerrados.',
+      icon: <Clock className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'valorAmortizacaoTotal',
+      label: 'Amortização total',
+      value: formatMoney(kpis.valorAmortizacaoTotal),
+      definition: 'Soma do valor de amortização dos ciclos não encerrados (situação Ativo).',
+      icon: <TrendingDown className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'projetosAtivos',
+      label: 'Projetos ativos',
+      value: formatNumber(kpis.projetosAtivos),
+      definition: projetoAtivoTexto ? 'O Projeto ativo, quando está com status Ativo.' : 'Projetos com status Ativo na empresa.',
+      icon: <FolderKanban className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'contratosAtivos',
+      label: 'Contratos ativos',
+      value: formatNumber(kpis.contratosAtivos),
+      definition: projetoAtivoTexto ? 'Contratos com status Ativo do Projeto ativo.' : 'Contratos com status Ativo na empresa.',
+      icon: <FileText className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: 'clientesAtivos',
+      label: 'Clientes ativos',
+      value: formatNumber(kpis.clientesAtivos),
+      definition: projetoAtivoTexto ? 'Clientes com status Ativo e Vínculo de Cliente Ativo no Projeto ativo.' : 'Clientes com status Ativo na empresa.',
+      icon: <Building2 className="h-4 w-4" aria-hidden="true" />,
+    },
+  ] : [];
+
+  const rowsOf = <T,>(raw: T[] | undefined, label: (r: T) => string, total: (r: T) => number) =>
+    (Array.isArray(raw) ? raw : []).map(r => ({ label: label(r), total: Number(total(r) ?? 0) }));
+
+  const alertCount =
+    (alertas?.ativosEmDevolucao?.length ?? 0) +
+    (alertas?.ciclosSemVinculoCompleto?.length ?? 0) +
+    (alertas?.ativosComInconsistencia?.length ?? 0);
+
   // ─── render ─────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">
-            <LayoutDashboard className="w-5 h-5 text-primary" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-[#111827]">Dashboard da Base Instalada</h1>
-            <p className="text-xs text-slate-500">Visão consolidada — {activeBU?.business_unit_name}</p>
-          </div>
-          <FavoritePageButton moduleName="dashboard" favoriteKey="dashboard" label="Dashboard" route="/dashboard" icon="layout-dashboard" />
-        </div>
-        <button
-          onClick={handleRefresh}
-          disabled={loading}
-          className="flex items-center gap-2 px-3 py-2 text-sm font-medium bg-white border border-[#e5e7eb] rounded-lg hover:bg-[#f9fafb] transition-colors disabled:opacity-50 text-slate-700"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          {loading ? 'Carregando...' : 'Atualizar'}
-        </button>
-      </div>
+      {header}
 
-      {/* Error banner */}
+      {/* Erro ao carregar */}
       {error && (
-        <div className="flex items-center gap-3 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-          {error}
-          <button onClick={handleRefresh} className="ml-auto text-xs underline">Tentar novamente</button>
+        <div className={cardClass}>
+          <ErrorState compact title="Não foi possível carregar os indicadores." description={error} onRetry={handleRefresh} retrying={loading} />
         </div>
       )}
 
-      {/* Filter section */}
-      <div className="bg-white p-4 rounded-lg border border-[#e5e7eb] shadow-sm">
-        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">Filtros</p>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Data início (de)</label>
-            <input
-              type="date"
-              value={formFilters.data_inicio ?? ''}
-              onChange={(e) => handleFilterChange('data_inicio', e.target.value)}
-              className="w-full border border-[#e5e7eb] rounded-md px-3 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/50"
+      {/* Filtros (o Dashboard mantém "Aplicar": exceção documentada da UX-031) */}
+      <section aria-labelledby="dash-filtros" className={cn(cardClass, 'p-4')}>
+        <h2 id="dash-filtros" className="mb-3 text-base font-semibold text-slate-900">Filtros</h2>
+        <form onSubmit={handleApplyFilters} noValidate>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <DateRangeFilter
+              className="sm:col-span-2"
+              legend="Período de início do ciclo"
+              hideLegend
+              fromLabel="Data início (de)"
+              toLabel="Data início (até)"
+              value={{ from: formFilters.data_inicio ?? '', to: formFilters.data_fim ?? '' }}
+              onChange={(range) => setFormFilters(prev => ({ ...prev, data_inicio: range.from || undefined, data_fim: range.to || undefined }))}
             />
+            <Field label="Situação">
+              <Select
+                placeholder="Todas"
+                options={SITUACAO_OPTIONS}
+                value={formFilters.situacao ?? ''}
+                onChange={(e) => handleFilterChange('situacao', e.target.value)}
+                aria-describedby={filtersHelpId}
+              />
+            </Field>
+            <Field label="Status do ciclo">
+              <Select
+                placeholder="Todos"
+                options={STATUS_CICLO_OPTIONS}
+                value={formFilters.status_ciclo ?? ''}
+                onChange={(e) => handleFilterChange('status_ciclo', e.target.value)}
+                aria-describedby={filtersHelpId}
+              />
+            </Field>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Data início (até)</label>
-            <input
-              type="date"
-              value={formFilters.data_fim ?? ''}
-              onChange={(e) => handleFilterChange('data_fim', e.target.value)}
-              className="w-full border border-[#e5e7eb] rounded-md px-3 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/50"
-            />
+          <p id={filtersHelpId} className="mt-3 flex items-start gap-1.5 text-xs text-slate-600">
+            <Info className="mt-px h-3.5 w-3.5 flex-shrink-0 text-slate-500" aria-hidden="true" />
+            <span>
+              <strong className="font-semibold text-slate-700">Situação</strong> indica se o ciclo está em aberto (Ativo) ou encerrado.{' '}
+              <strong className="font-semibold text-slate-700">Status</strong> indica a etapa do ciclo (Pendente, Em implantação, Ativo, Em processo de devolução…).
+              Um ciclo em situação Ativo pode estar com status Pendente ou Em implantação.
+            </span>
+          </p>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            {hasFilters && (
+              <Button variant="secondary" onClick={handleClearFilters}>Limpar filtros</Button>
+            )}
+            <Button type="submit" variant="primary">Aplicar filtros</Button>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Situação</label>
-            <select
-              value={formFilters.situacao ?? ''}
-              onChange={(e) => handleFilterChange('situacao', e.target.value)}
-              className="w-full border border-[#e5e7eb] rounded-md px-3 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/50"
-            >
-              <option value="">Todas</option>
-              <option value="ATIVO">Ativo</option>
-              <option value="ENCERRADO">Encerrado</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Status do ciclo</label>
-            <select
-              value={formFilters.status_ciclo ?? ''}
-              onChange={(e) => handleFilterChange('status_ciclo', e.target.value)}
-              className="w-full border border-[#e5e7eb] rounded-md px-3 py-1.5 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/50"
-            >
-              <option value="">Todos</option>
-              <option value="ATIVO">Ativo</option>
-              <option value="PENDENTE">Pendente</option>
-              <option value="EM_IMPLANTACAO">Em Implantação</option>
-              <option value="EM_PROCESSO_DEVOLUCAO">Em Devolução</option>
-              <option value="DEVOLVIDO">Devolvido</option>
-              <option value="INATIVO">Inativo</option>
-              <option value="CANCELADO">Cancelado</option>
-            </select>
-          </div>
-        </div>
-        <div className="mt-3 flex gap-2 justify-end">
-          <button
-            onClick={() => { setFormFilters({}); setFilters({}); load({}); }}
-            className="px-3 py-1.5 text-sm text-slate-500 border border-[#e5e7eb] rounded-md hover:bg-[#f9fafb] transition-colors"
-          >
-            Limpar
-          </button>
-          <button
-            onClick={handleApplyFilters}
-            className="px-4 py-1.5 text-sm font-medium bg-primary text-white rounded-md hover:bg-primary/90 transition-colors"
-          >
-            Aplicar
-          </button>
-        </div>
-      </div>
+        </form>
+      </section>
 
       {/* Skeleton loading — KPI + distribuições + alertas */}
-      {loading && !data && <SkeletonKpiGrid cards={9} />}
+      {loading && !data && (
+        <>
+          <p role="status" className="sr-only">Carregando indicadores...</p>
+          <SkeletonKpiGrid cards={9} />
+        </>
+      )}
 
       {/* Sem dados (após carregamento) */}
       {!loading && !error && !data && (
-        <div className="flex flex-col items-center justify-center py-20 space-y-4 bg-white rounded-lg border border-[#e5e7eb]">
-          <div className="w-16 h-16 rounded-full bg-[#f3f4f6] flex items-center justify-center">
-            <BarChart2 className="w-8 h-8 text-[#9ca3af]" />
-          </div>
-          <p className="text-base font-semibold text-slate-700">Ainda não há dados para exibir</p>
-          <p className="text-sm text-slate-500 text-center max-w-sm">
-            Quando houver ativos, ciclos ou contratos cadastrados na BU ativa, os indicadores aparecerão aqui.
-          </p>
-          <button
-            onClick={handleRefresh}
-            className="mt-2 flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-primary text-white rounded-lg shadow-sm hover:shadow-md transition-shadow hover:bg-primary/90 transition-colors"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Tentar carregar
-          </button>
+        <div className={cardClass}>
+          <EmptyState
+            icon={<BarChart2 className="h-6 w-6" />}
+            title="Ainda não há dados para exibir"
+            description="Quando houver ativos, ciclos ou contratos cadastrados na empresa ativa, os indicadores aparecerão aqui."
+            action={
+              <Button variant="secondary" onClick={handleRefresh} leftIcon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}>
+                Tentar carregar
+              </Button>
+            }
+          />
         </div>
       )}
 
       {/* Data loaded */}
       {data && (
         <>
-          {/* KPI grid — auto-fit para nunca ultrapassar cards */}
+          {/* Indicadores: 4 principais em destaque + complementares (UX-040) */}
           {kpis && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-              <KpiCard label="Total de Ativos" value={formatNumber(kpis.totalAtivos)} icon={<Database className="w-5 h-5" />} />
-              <KpiCard label="Ciclos Ativos" value={formatNumber(kpis.ciclosAtivos)} icon={<Activity className="w-5 h-5" />} colorClass="bg-green-100 text-green-700" />
-              <KpiCard label="Ciclos Encerrados" value={formatNumber(kpis.ciclosEncerrados)} icon={<FolderKanban className="w-5 h-5" />} colorClass="bg-slate-100 text-slate-600" />
-              <KpiCard label="Em Devolução" value={formatNumber(kpis.ciclosEmDevolucao)} icon={<Package className="w-5 h-5" />} colorClass="bg-orange-100 text-orange-700" />
-              <KpiCard label="Projetos Ativos" value={formatNumber(kpis.projetosAtivos)} icon={<FolderKanban className="w-5 h-5" />} colorClass="bg-blue-100 text-blue-700" />
-              <KpiCard label="Contratos Ativos" value={formatNumber(kpis.contratosAtivos)} icon={<FileText className="w-5 h-5" />} colorClass="bg-purple-100 text-purple-700" />
-              <KpiCard label="Clientes Ativos" value={formatNumber(kpis.clientesAtivos)} icon={<UserCheck className="w-5 h-5" />} colorClass="bg-teal-100 text-teal-700" />
-              <KpiCard label="Tempo Médio (dias)" value={kpis.tempoMedioCicloDias > 0 ? formatNumber(kpis.tempoMedioCicloDias) : '—'} icon={<Clock className="w-5 h-5" />} colorClass="bg-amber-100 text-amber-700" />
-              <KpiCard label="Amortização Total" value={formatCurrency(kpis.valorAmortizacaoTotal)} icon={<Database className="w-5 h-5" />} colorClass="bg-indigo-100 text-indigo-700" />
-              <KpiCard label="Saldo Residual" value={formatCurrency(kpis.saldoResidualTotal)} icon={<Database className="w-5 h-5" />} colorClass="bg-rose-100 text-rose-700" />
-            </div>
+            <section aria-labelledby="dash-indicadores" className="space-y-3">
+              <h2 id="dash-indicadores" className="text-base font-semibold text-slate-900">Indicadores principais</h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {primaryKpis.map(kpi => <PrimaryKpi key={kpi.id} kpi={kpi} />)}
+              </div>
+              <div className={cardClass}>
+                <h3 className="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-900">Outros indicadores</h3>
+                <dl className="grid grid-cols-1 divide-y divide-slate-100 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-3">
+                  {secondaryKpis.map(kpi => <SecondaryKpi key={kpi.id} kpi={kpi} />)}
+                </dl>
+              </div>
+            </section>
           )}
 
           {/* Distributions */}
           {dist && (
-            <div>
-              <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3">Distribuições</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                <DistTable title="Ativos por Status" rows={toDistRows(dist.ativosPorStatus)} />
-                <DistTable title="Ciclos por Status" rows={toDistRows(dist.ciclosPorStatus)} />
-                <DistTable title="Ciclos por Status Operacional" rows={toDistRows(dist.ciclosPorStatusOperacional)} />
-                <DistTable title="Ativos por Tipo" rows={toDistRows(dist.ativosPorTipo)} />
-                <DistTable title="Ativos por Fabricante" rows={toDistRows(dist.ativosPorFabricante)} />
-                <DistTable title="Ciclos por Projeto" rows={toDistRows(dist.ciclosPorProjeto)} />
+            <section aria-labelledby="dash-distribuicoes">
+              <h2 id="dash-distribuicoes" className="mb-3 text-base font-semibold text-slate-900">Distribuições</h2>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                <DistTable title="Ativos por status" rows={rowsOf(dist.ativosPorStatus, r => statusLabel('ativo', r.status), r => r.total)} />
+                <DistTable title="Ciclos por status" rows={rowsOf(dist.ciclosPorStatus, r => statusLabel('ciclo', r.status), r => r.total)} />
+                <DistTable
+                  title="Ciclos por status operacional"
+                  rows={rowsOf(dist.ciclosPorStatusOperacional, r => (r.status_operacional === 'Sem status' ? 'Sem status' : statusOperacionalLabel(r.status_operacional)), r => r.total)}
+                />
+                <DistTable title="Ativos por tipo" rows={rowsOf(dist.ativosPorTipo, r => r.tipo, r => r.total)} />
+                <DistTable title="Ativos por fabricante" rows={rowsOf(dist.ativosPorFabricante, r => r.fabricante, r => r.total)} />
+                <DistTable title="Ciclos por projeto" rows={rowsOf(dist.ciclosPorProjeto, r => r.projeto, r => r.total)} />
               </div>
-            </div>
+            </section>
           )}
 
-          {/* Alerts */}
+          {/* Alerts: sem alertas, só a mensagem neutra (UX-040) */}
           {alertas && (
-            <div>
-              <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-                Alertas Operacionais
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <AlertList title="Em Devolução" items={alertas.ativosEmDevolucao} color="amber" />
-                <AlertList title="Sem Vínculo Completo" items={alertas.ciclosSemVinculoCompleto} color="orange" />
-                <AlertList title="Inconsistências" items={alertas.ativosComInconsistencia} color="red" />
-              </div>
-              {(alertas.ativosEmDevolucao?.length ?? 0) === 0 &&
-                (alertas.ciclosSemVinculoCompleto?.length ?? 0) === 0 &&
-                (alertas.ativosComInconsistencia?.length ?? 0) === 0 && (
-                  <p className="text-sm text-slate-500 text-center py-4 bg-white rounded-lg border border-[#e5e7eb]">
-                    ✓ Nenhum alerta operacional no momento.
-                  </p>
-                )}
-            </div>
+            <section aria-labelledby="dash-alertas">
+              <h2 id="dash-alertas" className="mb-3 text-base font-semibold text-slate-900">Alertas operacionais</h2>
+              {alertCount === 0 ? (
+                <p role="status" className={cn(cardClass, 'px-4 py-4 text-center text-sm text-slate-700')}>
+                  ✓ Nenhum alerta operacional no momento.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <AlertList
+                    title="Em devolução"
+                    description="Ciclos não encerrados com NF de devolução informada."
+                    items={alertas.ativosEmDevolucao}
+                    tone="warning"
+                  />
+                  <AlertList
+                    title="Sem vínculo completo"
+                    description="Ciclos não encerrados sem cliente, projeto ou contrato."
+                    items={alertas.ciclosSemVinculoCompleto}
+                    tone="warning"
+                  />
+                  <AlertList
+                    title="Inconsistências"
+                    description="Ciclos não encerrados cujo ativo não está com status Ativo."
+                    items={alertas.ativosComInconsistencia}
+                    tone="danger"
+                  />
+                </div>
+              )}
+            </section>
           )}
 
           {/* Recents */}
           {recentes && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Ciclos recentes */}
-              <div className="bg-white rounded-lg border border-[#e5e7eb] shadow-sm overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#e5e7eb] flex items-center gap-2">
-                  <FolderKanban className="w-4 h-4 text-primary" />
-                  <h3 className="text-sm font-semibold text-[#111827]">Ciclos Recentes</h3>
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+              <section aria-labelledby="dash-ciclos-recentes" className={cn(cardClass, 'overflow-hidden')}>
+                <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
+                  <FolderKanban className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                  <h3 id="dash-ciclos-recentes" className="text-sm font-semibold text-slate-900">Ciclos recentes</h3>
                 </div>
                 {(!Array.isArray(recentes.ciclosRecentes) || recentes.ciclosRecentes.length === 0) ? (
-                  <p className="px-4 py-6 text-sm text-[#9ca3af] text-center">Nenhum ciclo recente.</p>
+                  <p className="px-4 py-6 text-center text-sm text-slate-600">Nenhum ciclo recente.</p>
                 ) : (
-                  <ul className="divide-y divide-[#f3f4f6]">
-                    {recentes.ciclosRecentes.slice(0, 8).map((c: any, i: number) => (
-                      <li key={i} className="px-4 py-2 flex items-center justify-between hover:bg-[#f9fafb] transition-colors">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#111827] truncate">
-                            {c.ciclo_codigo}
-                            {c.ativo_descricao && <span className="text-slate-500 font-normal"> — {c.ativo_descricao}</span>}
-                          </p>
-                        </div>
-                        <span className={`ml-3 text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${c.situacao === 'ATIVO' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>
-                          {c.situacao}
-                        </span>
+                  <ul className="divide-y divide-slate-100">
+                    {recentes.ciclosRecentes.slice(0, 8).map((c) => (
+                      <li key={c.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                        <p className="min-w-0 truncate text-sm font-medium text-slate-900">
+                          {c.ciclo_codigo}
+                          {c.ativo_descricao && <span className="font-normal text-slate-600"> — {c.ativo_descricao}</span>}
+                        </p>
+                        <StatusBadge domain="ciclo" status={c.status} className="flex-shrink-0" />
                       </li>
                     ))}
                   </ul>
                 )}
-              </div>
+              </section>
 
-              {/* Ativos recentes */}
-              <div className="bg-white rounded-lg border border-[#e5e7eb] shadow-sm overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#e5e7eb] flex items-center gap-2">
-                  <Package className="w-4 h-4 text-primary" />
-                  <h3 className="text-sm font-semibold text-[#111827]">Ativos Recentes</h3>
+              <section aria-labelledby="dash-ativos-recentes" className={cn(cardClass, 'overflow-hidden')}>
+                <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
+                  <Package className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                  <h3 id="dash-ativos-recentes" className="text-sm font-semibold text-slate-900">Ativos recentes</h3>
                 </div>
                 {(!Array.isArray(recentes.ativosRecentes) || recentes.ativosRecentes.length === 0) ? (
-                  <p className="px-4 py-6 text-sm text-[#9ca3af] text-center">Nenhum ativo recente.</p>
+                  <p className="px-4 py-6 text-center text-sm text-slate-600">Nenhum ativo recente.</p>
                 ) : (
-                  <ul className="divide-y divide-[#f3f4f6]">
-                    {recentes.ativosRecentes.slice(0, 8).map((a: any, i: number) => (
-                      <li key={i} className="px-4 py-2 flex items-center justify-between hover:bg-[#f9fafb] transition-colors">
+                  <ul className="divide-y divide-slate-100">
+                    {recentes.ativosRecentes.slice(0, 8).map((a) => (
+                      <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#111827] truncate">{a.descricao}</p>
-                          {a.numero_serie && <p className="text-xs text-slate-500 truncate">{a.numero_serie}</p>}
+                          <p className="truncate text-sm font-medium text-slate-900">{a.descricao}</p>
+                          {a.numero_serie && <p className="truncate text-xs text-slate-600">{a.numero_serie}</p>}
                         </div>
-                        <span className={`ml-3 text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${a.status === 'ATIVO' ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'}`}>
-                          {a.status}
-                        </span>
+                        <StatusBadge domain="ativo" status={a.status} className="flex-shrink-0" />
                       </li>
                     ))}
                   </ul>
                 )}
-              </div>
+              </section>
             </div>
           )}
         </>

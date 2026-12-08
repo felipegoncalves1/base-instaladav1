@@ -1,26 +1,99 @@
 import React, { useState } from 'react';
 import api from '../services/api';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { ShieldAlert, CheckCircle, ArrowLeft, Key } from 'lucide-react';
+import { z } from 'zod';
+import { ArrowLeft, Check, CheckCircle, Circle, Info, Key } from 'lucide-react';
 import TechubLogo from '../components/TechubLogo';
+import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { Button } from '../components/ui/Button';
+import { FormAlert, Input } from '../components/ui/Field';
+import { Form, FormErrorSummary, FormField, useZodForm } from '../components/ui/form';
+import { cn } from '../lib/utils';
+
+// ─── Regras de senha (compartilhadas com o cadastro) ──────────────────────────
+
+export const STRONG_PASSWORD_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#])[A-Za-z\d@$!%*?&#]{8,}$/;
+export const PASSWORD_RULE_MESSAGE =
+  'A senha deve possuir pelo menos 8 caracteres, incluindo uma letra maiúscula, uma minúscula, um número e um caractere especial (ex: !, @, #, $, %).';
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const PASSWORD_RULES: Array<{ label: string; test: (v: string) => boolean }> = [
+  { label: 'Mínimo de 8 caracteres', test: v => v.length >= 8 },
+  { label: 'Pelo menos uma letra maiúscula', test: v => /[A-Z]/.test(v) },
+  { label: 'Pelo menos uma letra minúscula', test: v => /[a-z]/.test(v) },
+  { label: 'Pelo menos um número', test: v => /[0-9]/.test(v) },
+  { label: 'Pelo menos um caractere especial (ex: !, @, #, $, %)', test: v => /[@$!%*?&#]/.test(v) },
+];
+
+/** Lista de requisitos da senha: cada item com ícone e texto (não só cor). */
+export const PasswordRequirements: React.FC<{ value: string; id?: string; title?: string }> = ({ value, id, title = 'Requisitos da senha:' }) => (
+  <div id={id} className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+    <p className="font-semibold text-slate-700">{title}</p>
+    <ul className="space-y-1">
+      {PASSWORD_RULES.map(rule => {
+        const ok = rule.test(value);
+        return (
+          <li key={rule.label} className={cn('flex items-center gap-1.5', ok ? 'text-success-fg' : 'text-slate-600')}>
+            {ok ? <Check className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" /> : <Circle className="h-3 w-3 flex-shrink-0" aria-hidden="true" />}
+            <span className="sr-only">{ok ? 'Atendido: ' : 'Pendente: '}</span>
+            <span>{rule.label}</span>
+          </li>
+        );
+      })}
+    </ul>
+  </div>
+);
+
+// ─── Schemas ──────────────────────────────────────────────────────────────────
+
+const forgotSchema = z.object({
+  email: z.string().trim().min(1, 'Informe o e-mail corporativo.').regex(EMAIL_REGEX, 'Informe um e-mail válido.'),
+});
+
+const resetSchema = z.object({
+  newPassword: z.string(),
+  confirmPassword: z.string(),
+}).superRefine((v, ctx) => {
+  if (!v.newPassword) {
+    ctx.addIssue({ code: 'custom', path: ['newPassword'], message: 'Informe a nova senha.' });
+  } else if (!STRONG_PASSWORD_REGEX.test(v.newPassword)) {
+    ctx.addIssue({ code: 'custom', path: ['newPassword'], message: PASSWORD_RULE_MESSAGE });
+  }
+  if (!v.confirmPassword) {
+    ctx.addIssue({ code: 'custom', path: ['confirmPassword'], message: 'Confirme a nova senha.' });
+  } else if (v.newPassword && v.confirmPassword !== v.newPassword) {
+    ctx.addIssue({ code: 'custom', path: ['confirmPassword'], message: 'As senhas digitadas não coincidem.' });
+  }
+});
+
+const AD_PASSWORD_HINT = 'Usuários de rede (AD) alteram a senha pelo procedimento da TI.';
+
+const SuccessAlert: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div role="status" className="flex items-start gap-2 rounded-lg border border-success-border bg-success-bg px-3 py-2.5 text-sm text-success-fg">
+    <CheckCircle className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+    <span>{children}</span>
+  </div>
+);
 
 export const ResetPassword: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
+  useDocumentTitle(token ? 'Definir nova senha' : 'Recuperar senha');
 
   // Loading overlay states
   const [loading, setLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('');
 
   // Forgot password states
-  const [email, setEmail] = useState('');
+  const forgotForm = useZodForm(forgotSchema, { defaultValues: { email: '' } });
   const [forgotSuccess, setForgotSuccess] = useState('');
   const [forgotError, setForgotError] = useState('');
 
   // Reset password states
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const resetForm = useZodForm(resetSchema, { defaultValues: { newPassword: '', confirmPassword: '' } });
+  const newPassword = resetForm.watch('newPassword') ?? '';
+  const confirmPassword = resetForm.watch('confirmPassword') ?? '';
   const [resetSuccess, setResetSuccess] = useState('');
   const [resetError, setResetError] = useState('');
 
@@ -34,10 +107,7 @@ export const ResetPassword: React.FC = () => {
     setLoadingMessage('');
   };
 
-  const handleForgotSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email) return;
-
+  const handleForgotSubmit = async ({ email }: z.output<typeof forgotSchema>) => {
     triggerLoading('Aguarde, enviando e-mail de redefinição de senha...');
     setForgotError('');
     setForgotSuccess('');
@@ -46,7 +116,7 @@ export const ResetPassword: React.FC = () => {
       const response = await api.post('/auth/forgot-password', { email });
       if (response.data && response.data.success) {
         setForgotSuccess('Instruções encaminhadas com sucesso. Verifique sua caixa de e-mail.');
-        setEmail('');
+        forgotForm.reset({ email: '' });
       }
     } catch (err: any) {
       setForgotError(err.response?.data?.error || 'Erro ao processar solicitação de redefinição.');
@@ -55,21 +125,7 @@ export const ResetPassword: React.FC = () => {
     }
   };
 
-  const handleResetSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPassword || !confirmPassword) return;
-
-    if (newPassword !== confirmPassword) {
-      setResetError('As senhas digitadas não coincidem.');
-      return;
-    }
-
-    const regex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#])[A-Za-z\d@$!%*?&#]{8,}$/;
-    if (!regex.test(newPassword)) {
-      setResetError('A senha deve possuir pelo menos 8 caracteres, incluindo uma letra maiúscula, uma minúscula, um número e um caractere especial (ex: !, @, #, $, %).');
-      return;
-    }
-
+  const handleResetSubmit = async (values: z.output<typeof resetSchema>) => {
     triggerLoading('Aguarde, salvando sua nova senha...');
     setResetError('');
     setResetSuccess('');
@@ -77,7 +133,7 @@ export const ResetPassword: React.FC = () => {
     try {
       const response = await api.post('/auth/reset-password', {
         token,
-        new_password: newPassword
+        new_password: values.newPassword
       });
 
       if (response.data && response.data.success) {
@@ -93,171 +149,100 @@ export const ResetPassword: React.FC = () => {
     }
   };
 
+  const passwordsMatch = !!confirmPassword && confirmPassword === newPassword;
+
   return (
-    <div className="min-h-screen bg-[#f3f4f6] flex items-center justify-center font-sans antialiased px-4 relative">
-      {/* Premium Circular Loading Overlay */}
+    <div className="relative flex min-h-screen items-center justify-center bg-slate-100 px-4 py-8 font-sans antialiased">
       {loading && (
-        <div className="fixed inset-0 bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center z-50 space-y-4">
-          <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs font-bold text-foreground animate-pulse">{loadingMessage}</p>
+        <div role="status" aria-live="polite" className="fixed inset-0 z-50 flex flex-col items-center justify-center space-y-4 bg-white/80 backdrop-blur-sm">
+          <div className="h-12 w-12 animate-spin rounded-full border-4 border-primary border-t-transparent" aria-hidden="true" />
+          <p className="text-sm font-semibold text-slate-800">{loadingMessage}</p>
         </div>
       )}
 
-      <div className="max-w-md w-full bg-white border border-border rounded-lg shadow-sm p-8 space-y-6 relative overflow-hidden animate-fade-in">
-        <div className="absolute top-0 left-0 right-0 h-1.5 bg-primary"></div>
+      <main className="relative w-full max-w-md space-y-6 overflow-hidden rounded-lg border border-slate-200 bg-white p-8 shadow-sm animate-fade-in">
+        <div className="absolute left-0 right-0 top-0 h-1.5 bg-brand" aria-hidden="true" />
 
-        {/* Back Link */}
-        <Link to="/login" className="inline-flex items-center text-xs font-bold text-muted-foreground hover:text-foreground transition-colors">
-          <ArrowLeft className="w-4 h-4 mr-1" />
-          Voltar para o Login
+        <Link to="/login" className="inline-flex items-center gap-1 text-sm font-semibold text-slate-600 transition-colors hover:text-slate-900">
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          Voltar para o login
         </Link>
 
         {/* IF TOKEN IS PRESENT: RESET PASSWORD MODE */}
         {token ? (
           <>
             <div className="text-center">
-              <div className="inline-flex items-center justify-center w-12 h-12 rounded-lg bg-primary/10 text-primary mb-3">
-                <Key className="w-6 h-6" />
+              <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-lg bg-slate-100 text-slate-700" aria-hidden="true">
+                <Key className="h-6 w-6" />
               </div>
-              <h2 className="text-xl font-bold text-foreground">Definir Nova Senha</h2>
-              <p className="text-xs text-muted-foreground mt-1">Crie uma senha de acesso forte</p>
+              <h1 className="text-xl font-bold text-slate-900">Definir nova senha</h1>
+              <p className="mt-1 text-sm text-slate-600">Crie uma senha de acesso forte</p>
             </div>
 
-            {resetError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-danger flex items-start">
-                <ShieldAlert className="w-4 h-4 mr-2 flex-shrink-0" />
-                <span>{resetError}</span>
-              </div>
-            )}
+            {resetError && <FormAlert>{resetError}</FormAlert>}
+            {resetSuccess && <SuccessAlert>{resetSuccess}</SuccessAlert>}
 
-            {resetSuccess && (
-              <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-xs font-medium text-success flex items-start">
-                <CheckCircle className="w-4 h-4 mr-2 flex-shrink-0" />
-                <span>{resetSuccess}</span>
-              </div>
-            )}
+            <Form form={resetForm} onSubmit={handleResetSubmit} className="space-y-4">
+              <FormErrorSummary />
 
-            <form onSubmit={handleResetSubmit} className="space-y-4">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-foreground block">Nova Senha</label>
-                <input
-                  type="password"
-                  required
-                  disabled={loading}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Mínimo de 8 caracteres"
-                  className="w-full text-xs font-medium border border-border rounded-lg px-4 py-2.5 bg-white text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary disabled:opacity-50"
-                />
+              <FormField name="newPassword" label="Nova senha" required>
+                {(f) => (
+                  <Input {...f} type="password" autoComplete="new-password" disabled={loading} aria-describedby="requisitos-nova-senha" />
+                )}
+              </FormField>
+              <PasswordRequirements id="requisitos-nova-senha" value={newPassword} />
 
-                {/* Indicadores de requisitos de senha forte */}
-                <div className="mt-2 space-y-1 p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-[9px] leading-tight">
-                  <span className="font-bold text-slate-500 block mb-1">Requisitos da Senha:</span>
-                  <div className="grid grid-cols-1 gap-1">
-                    <div className={`flex items-center font-semibold transition-colors duration-150 ${newPassword.length >= 8 ? 'text-green-600' : 'text-slate-400'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0 ${newPassword.length >= 8 ? 'bg-green-500' : 'bg-slate-300'}`}></span>
-                      <span>Mínimo de 8 caracteres</span>
-                    </div>
-                    <div className={`flex items-center font-semibold transition-colors duration-150 ${/[A-Z]/.test(newPassword) ? 'text-green-600' : 'text-slate-400'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0 ${/[A-Z]/.test(newPassword) ? 'bg-green-500' : 'bg-slate-300'}`}></span>
-                      <span>Pelo menos uma letra maiúscula</span>
-                    </div>
-                    <div className={`flex items-center font-semibold transition-colors duration-150 ${/[a-z]/.test(newPassword) ? 'text-green-600' : 'text-slate-400'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0 ${/[a-z]/.test(newPassword) ? 'bg-green-500' : 'bg-slate-300'}`}></span>
-                      <span>Pelo menos uma letra minúscula</span>
-                    </div>
-                    <div className={`flex items-center font-semibold transition-colors duration-150 ${/[0-9]/.test(newPassword) ? 'text-green-600' : 'text-slate-400'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0 ${/[0-9]/.test(newPassword) ? 'bg-green-500' : 'bg-slate-300'}`}></span>
-                      <span>Pelo menos um número</span>
-                    </div>
-                    <div className={`flex items-center font-semibold transition-colors duration-150 ${/[@$!%*?&#]/.test(newPassword) ? 'text-green-600' : 'text-slate-400'}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0 ${/[@$!%*?&#]/.test(newPassword) ? 'bg-green-500' : 'bg-slate-300'}`}></span>
-                      <span>Pelo menos um caractere especial (ex: !, @, #, $, %)</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <FormField name="confirmPassword" label="Confirmar senha" required>
+                {(f) => <Input {...f} type="password" autoComplete="new-password" disabled={loading} />}
+              </FormField>
+              <p className={cn('flex items-center gap-1.5 text-xs', passwordsMatch ? 'text-success-fg' : 'text-slate-600')}>
+                {passwordsMatch ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Circle className="h-3 w-3" aria-hidden="true" />}
+                <span className="sr-only">{passwordsMatch ? 'Atendido: ' : 'Pendente: '}</span>
+                As senhas digitadas devem coincidir
+              </p>
 
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-foreground block">Confirmar Senha</label>
-                <input
-                  type="password"
-                  required
-                  disabled={loading}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repita a nova senha"
-                  className="w-full text-xs font-medium border border-border rounded-lg px-4 py-2.5 bg-white text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary disabled:opacity-50"
-                />
-
-                {/* Confirmação de senha coincidente */}
-                <div className="mt-2 space-y-1 p-2 bg-slate-50 border border-slate-200 rounded-lg text-[9px] leading-tight">
-                  <div className={`flex items-center font-semibold transition-colors duration-150 ${confirmPassword && confirmPassword === newPassword ? 'text-green-600' : 'text-slate-400'}`}>
-                    <span className={`w-1.5 h-1.5 rounded-full mr-1.5 flex-shrink-0 ${confirmPassword && confirmPassword === newPassword ? 'bg-green-500' : 'bg-slate-300'}`}></span>
-                    <span>As senhas digitadas devem coincidir</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-primary hover:bg-primary/95 text-white py-2.5 px-4 rounded-lg text-xs font-bold transition-all shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 flex items-center justify-center"
-              >
-                Atualizar Minha Senha
-              </button>
-            </form>
+              <Button type="submit" fullWidth loading={loading}>
+                Atualizar minha senha
+              </Button>
+            </Form>
           </>
         ) : (
           /* OTHERWISE: REQUEST RECOVERY MODE */
           <>
             <div className="text-center">
-              <div className="inline-flex items-center justify-center mb-3">
+              <div className="mb-3 inline-flex items-center justify-center">
                 <TechubLogo showBackground={true} className="mb-1" />
               </div>
-              <h2 className="text-xl font-bold text-foreground">Recuperar Minha Senha</h2>
-              <p className="text-xs text-muted-foreground mt-1">Nós enviaremos instruções de redefinição</p>
+              <h1 className="text-xl font-bold text-slate-900">Recuperar minha senha</h1>
+              <p className="mt-1 text-sm text-slate-600">Enviaremos as instruções de redefinição por e-mail</p>
             </div>
 
-            {forgotError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs font-medium text-danger flex items-start">
-                <ShieldAlert className="w-4 h-4 mr-2 flex-shrink-0" />
-                <span>{forgotError}</span>
-              </div>
-            )}
+            {/* D-19: orientação para usuário de rede */}
+            <div role="note" className="flex items-start gap-2 rounded-lg border border-info-border bg-info-bg px-3 py-2.5 text-sm text-info-fg">
+              <Info className="mt-0.5 h-4 w-4 flex-shrink-0" aria-hidden="true" />
+              <p>
+                {AD_PASSWORD_HINT} A recuperação por e-mail vale apenas para contas com login local.
+              </p>
+            </div>
 
-            {forgotSuccess && (
-              <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-xs font-medium text-success flex items-start">
-                <CheckCircle className="w-4 h-4 mr-2 flex-shrink-0" />
-                <span>{forgotSuccess}</span>
-              </div>
-            )}
+            {forgotError && <FormAlert>{forgotError}</FormAlert>}
+            {forgotSuccess && <SuccessAlert>{forgotSuccess}</SuccessAlert>}
 
-            <form onSubmit={handleForgotSubmit} className="space-y-4">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-foreground block">E-mail Corporativo</label>
-                <input
-                  type="email"
-                  required
-                  disabled={loading}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="felipe.goncalves@tecnoset.com.br"
-                  className="w-full text-xs font-medium border border-border rounded-lg px-4 py-2.5 bg-white text-foreground focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary disabled:opacity-50"
-                />
-              </div>
+            <Form form={forgotForm} onSubmit={handleForgotSubmit} className="space-y-4">
+              <FormErrorSummary />
+              <FormField name="email" label="E-mail corporativo" required>
+                {(f) => (
+                  <Input {...f} type="email" autoComplete="email" placeholder="nome.sobrenome@empresa.com.br" disabled={loading} />
+                )}
+              </FormField>
 
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-primary hover:bg-primary/95 text-white py-2.5 px-4 rounded-lg text-xs font-bold transition-all shadow-sm focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 flex items-center justify-center"
-              >
-                Enviar Link de Redefinição
-              </button>
-            </form>
+              <Button type="submit" fullWidth loading={loading}>
+                Enviar link de redefinição
+              </Button>
+            </Form>
           </>
         )}
-      </div>
+      </main>
     </div>
   );
 };

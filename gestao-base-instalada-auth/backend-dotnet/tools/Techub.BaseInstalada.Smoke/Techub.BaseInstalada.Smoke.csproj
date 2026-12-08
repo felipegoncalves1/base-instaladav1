@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Teste de fumaça da Api já no ar (homologação, corte, depois de uma subida) — porte do backend/scripts/smoke-homolog.ts do Node
+    (B15 parte 2, ADR-043). Só HTTP: nenhuma referência aos projetos da aplicação e nenhuma conexão com o banco. Credenciais só por
+    variável de ambiente (SMOKE_LOGIN/SMOKE_PASSWORD ou SMOKE_TOKEN), nunca na linha de comando nem na saída.
+    Como rodar: README.md, seção "Ferramentas".
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Techub.BaseInstalada.Smoke</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Techub.BaseInstalada.Api.Tests" />
+  </ItemGroup>
+
+</Project>
